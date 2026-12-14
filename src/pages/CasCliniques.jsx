@@ -8,6 +8,7 @@ import { searchAtlasPathologies } from '../lib/atlasSearchStore';
 import { useQuizCount } from '../lib/trainingStatsStore';
 import './DisplayShared.css';
 import './CasCliniques.css';
+import AtlasExplorer from './AtlasExplorer';
 
 /**
  * Hubs :
@@ -1454,47 +1455,6 @@ function ViewToggle({ view, setView }) {
   );
 }
 
-/* =========================
-   Contrôles Atlas
-   ========================= */
-
-function AtlasControls({ atlasGroup, setAtlasGroup }) {
-  return (
-    <div className="atlas-ui-controls" role="group" aria-label="Contrôles Atlas">
-      <div className="atlas-ui-control" role="group" aria-label="Grouper par">
-        <span className="cc-sortlabel">Grouper par :</span>
-
-        <button
-          type="button"
-          className={`cc-sortbtn ${atlasGroup === 'category' ? 'active' : ''}`}
-          onClick={() => setAtlasGroup('category')}
-          aria-pressed={atlasGroup === 'category'}
-        >
-          Catégorie
-        </button>
-
-        <button
-          type="button"
-          className={`cc-sortbtn ${atlasGroup === 'letter' ? 'active' : ''}`}
-          onClick={() => setAtlasGroup('letter')}
-          aria-pressed={atlasGroup === 'letter'}
-        >
-          Lettre
-        </button>
-
-        <button
-          type="button"
-          className={`cc-sortbtn ${atlasGroup === 'none' ? 'active' : ''}`}
-          onClick={() => setAtlasGroup('none')}
-          aria-pressed={atlasGroup === 'none'}
-        >
-          Aucun
-        </button>
-      </div>
-    </div>
-  );
-}
-
 function CaseControls({ caseGroup, setCaseGroup, groupLabel = 'Thème' }) {
   return (
     <div className="cc-case-controls" role="group" aria-label="Contrôles des cas cliniques">
@@ -1523,6 +1483,7 @@ function CaseControls({ caseGroup, setCaseGroup, groupLabel = 'Thème' }) {
   );
 }
 
+
 export default function CasCliniques() {
   const [searchParams] = useSearchParams();
   const location = useLocation();
@@ -1531,7 +1492,6 @@ export default function CasCliniques() {
 
   const q = searchParams.get('q') || '';
   const page = Number(searchParams.get('page') || 1);
-  const requestedAtlasTab = searchParams.get('tab') || '';
 
   const { hub, selection } = getHubAndSelection(pathname);
 
@@ -1561,17 +1521,15 @@ export default function CasCliniques() {
     [atlasTaxonomy]
   );
 
-  // Seuls les tabs publiés sont exposés dans l’Atlas. Les tabs en brouillon
-  // restent présents dans la taxonomie et conservent toutes leurs associations.
+  // Le tab Strapi reste utilisé *en interne* pour déterminer les catégories
+  // publiées, mais aucun onglet n’est affiché dans l’interface Atlas.
   const atlasTabs = useMemo(
     () => (atlasTaxonomyIndex?.tabs || []).filter((entry) => entry.enabled !== false),
     [atlasTaxonomyIndex]
   );
   const defaultAtlasTabId =
     atlasTabs.find((entry) => entry.id === 'tab_medecine_orale')?.id || atlasTabs[0]?.id || '';
-  const activeAtlasTabId = atlasTabs.some((entry) => entry.id === requestedAtlasTab)
-    ? requestedAtlasTab
-    : defaultAtlasTabId;
+  const activeAtlasTabId = defaultAtlasTabId;
 
   const activeAtlasCategoryIds = useMemo(() => {
     if (!atlasTaxonomyIndex || !activeAtlasTabId) return new Set();
@@ -1617,18 +1575,6 @@ export default function CasCliniques() {
   useEffect(() => {
     localStorage.setItem('cc:view', view);
   }, [view]);
-
-  // Atlas : classement pédagogique par catégorie par défaut.
-  // La clé v2 permet de ne pas réutiliser l'ancien défaut « Lettre » mémorisé.
-  const [atlasGroup, setAtlasGroup] = useState(() => {
-    const saved = localStorage.getItem('atlas:group:v2');
-    return ['category', 'letter', 'none'].includes(saved) ? saved : 'category';
-  }); // 'category' | 'letter' | 'none'
-
-  useEffect(() => {
-    localStorage.setItem('atlas:group:v2', atlasGroup);
-    localStorage.setItem('atlas:show', 'all');
-  }, [atlasGroup]);
 
   const [caseGroup, setCaseGroup] = useState(() => {
     const saved = localStorage.getItem('cases:group');
@@ -2031,29 +1977,6 @@ const nextItems = normalized.map((it) => ({ ...it, __entity: 'case' }));
     return sortedItems.filter((item) => itemBelongsToAtlasCategories(item, activeAtlasCategoryIds));
   }, [sortedItems, isAtlasHub, tab, atlasTaxonomyIndex, activeAtlasTabId, activeAtlasCategoryIds]);
 
-  // Atlas : sections alphabétiques (ancien affichage, conservé comme option).
-  const atlasLetterSections = useMemo(() => {
-    if (!(isAtlasHub && tab === ATLAS_KEY)) return null;
-
-    const map = new Map();
-
-    for (const it of atlasVisibleItems) {
-      const label = getFirstLetter(it?.title);
-      if (!map.has(label)) map.set(label, []);
-      map.get(label).push(it);
-    }
-
-    const labels = Array.from(map.keys()).sort((a, b) =>
-      String(a).localeCompare(String(b), 'fr', { sensitivity: 'base' })
-    );
-
-    return labels.map((label) => ({
-      key: String(label),
-      label,
-      items: map.get(label),
-    }));
-  }, [isAtlasHub, tab, atlasVisibleItems]);
-
   // Atlas : classification pédagogique Catégorie > Sous-catégorie > Subdivision facultative.
   // Une même pathologie peut apparaître dans plusieurs branches si plusieurs
   // composants `classification` sont présents dans Strapi.
@@ -2110,15 +2033,6 @@ const nextItems = normalized.map((it) => ({ ...it, __entity: 'case' }));
           : '/entrainement/presentation';
 
     navigate(`${base}${buildSearch({ q, page: 1 })}`);
-  };
-
-  const onAtlasTab = (nextTabId) => {
-    if (!nextTabId) return;
-    const params = new URLSearchParams(searchParams);
-    params.set('tab', nextTabId);
-    params.delete('page');
-    const suffix = params.toString() ? `?${params.toString()}` : '';
-    navigate(`/atlas${suffix}`);
   };
 
   const renderItem = (attrs, idx, forcedView = null) => {
@@ -2645,13 +2559,13 @@ const nextItems = normalized.map((it) => ({ ...it, __entity: 'case' }));
   const effectiveLoading = loading || (isAtlasHub && !isAtlasSearch && atlasTaxonomyLoading);
   const effectiveError = error || (isAtlasHub && !isAtlasSearch ? atlasTaxonomyError : '');
 
-  usePixelSnappedCategoryRules(
-    isAtlasList && !isAtlasSearch && atlasGroup === 'category'
-  );
+  // La nouvelle navigation ne comporte plus de séparateurs calculés en JS.
+  // Le hook est conservé pour compatibilité, mais désactivé sur ce rendu.
+  usePixelSnappedCategoryRules(false);
 
   return (
     <>
-      {(isAtlasHub || showChips) && (
+      {((isAtlasHub && isAtlasSearch) || showChips) && (
         <div className="page-header display-page-header">
           <div className="container">
             <div className="display-page-header-row">
@@ -2663,34 +2577,10 @@ const nextItems = normalized.map((it) => ({ ...it, __entity: 'case' }));
         </div>
       )}
 
-      <div className="container">
+      {/* L'Atlas possède son propre cadre : aucun padding hérité de `.container`.
+          Entraînement et recherche Atlas conservent le conteneur partagé. */}
+      <div className={isAtlasList && !isAtlasSearch ? 'atlas-page-frame' : 'container'}>
         {showTypePicker && <TypePicker />}
-
-        {isAtlasHub && !isAtlasSearch && atlasTabs.length > 0 && (
-          <section className="cc-toolbar cc-toolbar--top cc-training-toolbar display-tabbar">
-            <div className="cc-tabs" role="tablist" aria-label="Sections de l’Atlas">
-              {atlasTabs.map((atlasTab) => (
-                <button
-                  key={atlasTab.id}
-                  type="button"
-                  className={`cc-tab ${activeAtlasTabId === atlasTab.id ? 'active' : ''}`}
-                  onClick={() => onAtlasTab(atlasTab.id)}
-                  role="tab"
-                  aria-selected={activeAtlasTabId === atlasTab.id}
-                >
-                  {atlasTab.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="display-tabbar-actions" aria-label="Options d’affichage de l’Atlas">
-              <FilterMenu>
-                <AtlasControls atlasGroup={atlasGroup} setAtlasGroup={setAtlasGroup} />
-              </FilterMenu>
-              <ViewToggle view={view} setView={setView} />
-            </div>
-          </section>
-        )}
 
         {showChips && (
           <>
@@ -2785,96 +2675,12 @@ const nextItems = normalized.map((it) => ({ ...it, __entity: 'case' }));
                       {sortedItems.map((item, index) => renderItem(item, index, 'list'))}
                     </div>
                   </section>
-                ) : isAtlasList && atlasGroup === 'category' && atlasCategorySections ? (
-                  <div
-                    className={`atlas-ui-taxonomy atlas-ui-taxonomy--${view}`}
-                    aria-label="Pathologies par catégorie"
-                  >
-                    {atlasCategorySections.map((category) => {
-                      const categoryGeneralItems = Array.isArray(category?.generalItems)
-                        ? category.generalItems
-                        : [];
-                      const categoryDirectItems = Array.isArray(category?.directItems)
-                        ? category.directItems
-                        : [];
-                      const showCategoryGeneralInHeading =
-                        view === 'list' && categoryGeneralItems.length > 0;
-
-                      // Comme pour les sous-catégories : en vue Liste, la fiche générale
-                      // est retirée de la grille et devient une puce dans le bandeau bleu.
-                      // En vue Cartes, elle reste une carte Atlas normale.
-                      const categoryContentItems = view === 'list'
-                        ? categoryDirectItems
-                        : [...categoryGeneralItems, ...categoryDirectItems].sort(compareByTitleAsc);
-
-                      return (
-                        <section
-                          key={category.key}
-                          className={`display-section atlas-ui-category ${
-                            showCategoryGeneralInHeading ? 'atlas-ui-category--has-general' : ''
-                          }`}
-                          aria-label={category.label}
-                        >
-                          <div className="display-section-heading">
-                            <h2 className="display-section-title">{category.label}</h2>
-
-                            {showCategoryGeneralInHeading && (
-                              <div
-                                className="atlas-ui-category-general-pathology-list"
-                                aria-label="Fiche générale"
-                              >
-                                {categoryGeneralItems.map(renderGeneralPathologyLink)}
-                              </div>
-                            )}
-
-                            <span
-                              className="atlas-ui-category-heading-rule"
-                              aria-hidden="true"
-                            />
-                          </div>
-
-                          {categoryContentItems.length > 0 && (
-                            <div
-                              className={`display-grid display-grid--flat display-grid--${view}`}
-                              aria-label={`${category.label} — lésions`}
-                            >
-                              {categoryContentItems.map(renderItem)}
-                            </div>
-                          )}
-
-                          {renderAtlasSubcategories(category)}
-                        </section>
-                      );
-                    })}
-                  </div>
-                ) : isAtlasList && atlasGroup === 'letter' && atlasLetterSections ? (
-                  <div
-                    className={`atlas-ui-letters atlas-ui-letters--${view}`}
-                    aria-label="Pathologies par lettre"
-                  >
-                    {atlasLetterSections.map((section) => (
-                      <section
-                        key={section.key}
-                        className="atlas-ui-letter-section"
-                        aria-label={`Lettre ${section.label}`}
-                      >
-                        <h2 className="atlas-ui-letter-title">{section.label}</h2>
-
-                        <div
-                          className={`display-grid display-grid--flat display-grid--${view}`}
-                        >
-                          {section.items.map(renderItem)}
-                        </div>
-                      </section>
-                    ))}
-                  </div>
-                ) : isAtlasList ? (
-                  <section
-                    className={`display-grid display-grid--flat display-grid--${view} atlas-ui-ungrouped`}
-                    aria-label="Pathologies"
-                  >
-                    {atlasVisibleItems.map(renderItem)}
-                  </section>
+                ) : isAtlasList && atlasCategorySections ? (
+                  <AtlasExplorer
+                    sections={atlasCategorySections}
+                    renderItem={renderItem}
+                    renderGeneralLink={renderGeneralPathologyLink}
+                  />
                 ) : useCaseThemeSections ? (
                   <div
                     className="display-sections"
