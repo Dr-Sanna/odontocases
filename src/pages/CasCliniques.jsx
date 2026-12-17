@@ -1,5 +1,5 @@
 // src/pages/CasCliniques.jsx
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import PageTitle from '../components/PageTitle';
 import FilterMenu from '../components/FilterMenu';
@@ -9,6 +9,7 @@ import { useQuizCount } from '../lib/trainingStatsStore';
 import './DisplayShared.css';
 import './CasCliniques.css';
 import AtlasExplorer from './AtlasExplorer';
+import { getCachedAtlasTaxonomy, loadAtlasTaxonomy } from './AtlasTaxonomy';
 
 /**
  * Hubs :
@@ -25,416 +26,6 @@ import AtlasExplorer from './AtlasExplorer';
  */
 
 
-const useIsomorphicLayoutEffect =
-  typeof window !== 'undefined' ? useLayoutEffect : useEffect;
-
-/**
- * Aligne les séparateurs de catégories sur la grille physique de pixels.
- *
- * Le trait reste entièrement dessiné en CSS (même clip-path, même pointe).
- * On corrige seulement sa coordonnée Y de quelques dixièmes de pixel CSS
- * afin que son bord supérieur tombe toujours sur un pixel physique entier.
- *
- * Cela évite qu'un trait de 2 px soit rasterisé différemment suivant :
- * - la position verticale de la catégorie ;
- * - le zoom / devicePixelRatio ;
- * - une position de scroll fractionnaire.
- */
-function usePixelSnappedCategoryRules(active) {
-  useIsomorphicLayoutEffect(() => {
-    if (!active || typeof window === 'undefined') return undefined;
-
-    let rafId = 0;
-
-    const snapRules = () => {
-      if (rafId) return;
-
-      rafId = window.requestAnimationFrame(() => {
-        rafId = 0;
-
-        const dpr = window.devicePixelRatio || 1;
-
-        // Sous-catégories : séparateur pointillé de 3 pixels PHYSIQUES.
-        // Sa largeur est calculée depuis les paddings réels du panneau afin
-        // d'obtenir un retrait fixe de 6 px par rapport aux bords internes.
-        const subcategoryRules = document.querySelectorAll(
-          '.atlas-ui-taxonomy .atlas-ui-subcategory-heading-rule'
-        );
-
-        const subcategoryRuleThickness = 2 / dpr;
-
-        subcategoryRules.forEach((rule) => {
-          rule.style.setProperty(
-            '--atlas-subcategory-rule-thickness',
-            `${subcategoryRuleThickness.toFixed(4)}px`
-          );
-          rule.style.setProperty('--atlas-subcategory-rule-bleed-left', '0px');
-          rule.style.setProperty('--atlas-subcategory-rule-bleed-right', '0px');
-        });
-
-        subcategoryRules.forEach((rule) => {
-          const panel = rule.closest('.atlas-ui-subcategory-panel--layout-grid');
-          if (!panel) return;
-
-          const panelStyle = window.getComputedStyle(panel);
-
-          // Le séparateur naît dans la boîte de contenu du panneau.
-          // On utilise donc directement les paddings du panneau comme "bleed".
-          // Contrairement à une mesure du trait lui-même, cette valeur est stable
-          // et ne crée pas de boucle de rétroaction lorsque le trait est déplacé.
-          const bleedLeft =
-            Number.parseFloat(panelStyle.paddingLeft || '0') || 0;
-          const bleedRight =
-            Number.parseFloat(panelStyle.paddingRight || '0') || 0;
-
-          rule.style.setProperty(
-            '--atlas-subcategory-rule-bleed-left',
-            `${bleedLeft.toFixed(4)}px`
-          );
-          rule.style.setProperty(
-            '--atlas-subcategory-rule-bleed-right',
-            `${bleedRight.toFixed(4)}px`
-          );
-        });
-
-        const snapGroups = [
-          {
-            selector: '.atlas-ui-taxonomy .atlas-ui-category-heading-rule',
-            variable: '--atlas-category-rule-snap-y',
-          },
-          {
-            selector: '.atlas-ui-taxonomy .atlas-ui-subcategory-heading-rule',
-            variable: '--atlas-subcategory-rule-snap-y',
-          },
-        ];
-
-        snapGroups.forEach(({ selector, variable }) => {
-          const rules = document.querySelectorAll(selector);
-
-          // Mesure toujours depuis la position CSS naturelle.
-          rules.forEach((rule) => {
-            rule.style.setProperty(variable, '0px');
-          });
-
-          rules.forEach((rule) => {
-            const top = rule.getBoundingClientRect().top;
-            const snappedTop = Math.round(top * dpr) / dpr;
-            const correction = snappedTop - top;
-
-            rule.style.setProperty(
-              variable,
-              `${correction.toFixed(4)}px`
-            );
-          });
-        });
-
-        // Séparateurs des subdivisions :
-        // géométrie réelle + alignement sur les pixels PHYSIQUES de l'écran.
-        // Le contenu garde son padding ; les traits peuvent le traverser
-        // horizontalement jusqu'au bord interne du panneau.
-        const subdivisionGrids = document.querySelectorAll(
-          '.atlas-ui-taxonomy .atlas-ui-subdivision-grid'
-        );
-
-        subdivisionGrids.forEach((grid) => {
-          const gridStyle = window.getComputedStyle(grid);
-          const columnGap = Number.parseFloat(gridStyle.columnGap) || 0;
-          const rowGap = Number.parseFloat(gridStyle.rowGap) || 0;
-
-          // Subdivisions : 2 pixels PHYSIQUES.
-          const dividerThickness = 2 / dpr;
-          const halfThickness = dividerThickness / 2;
-
-          grid.style.setProperty(
-            '--atlas-subdivision-divider-thickness',
-            `${dividerThickness.toFixed(4)}px`
-          );
-          grid.style.setProperty(
-            '--atlas-subdivision-half-column-gap',
-            `${(columnGap / 2).toFixed(4)}px`
-          );
-          grid.style.setProperty(
-            '--atlas-subdivision-half-row-gap',
-            `${(rowGap / 2).toFixed(4)}px`
-          );
-
-          const gridRect = grid.getBoundingClientRect();
-          const panel = grid.closest('.atlas-ui-subcategory-panel--layout-grid');
-          const panelRect = panel?.getBoundingClientRect() || gridRect;
-          const panelStyle = panel ? window.getComputedStyle(panel) : null;
-
-          const panelBorderLeft =
-            Number.parseFloat(panelStyle?.borderLeftWidth || '0') || 0;
-          const panelBorderRight =
-            Number.parseFloat(panelStyle?.borderRightWidth || '0') || 0;
-          const panelBorderBottom =
-            Number.parseFloat(panelStyle?.borderBottomWidth || '0') || 0;
-
-          const panelInnerLeft = panelRect.left + panelBorderLeft;
-          const panelInnerRight = panelRect.right - panelBorderRight;
-          const panelInnerBottom = panelRect.bottom - panelBorderBottom;
-
-          grid.style.setProperty(
-            '--atlas-subdivision-outer-left',
-            `${(panelInnerLeft - gridRect.left).toFixed(4)}px`
-          );
-          grid.style.setProperty(
-            '--atlas-subdivision-outer-right',
-            `${(gridRect.right - panelInnerRight).toFixed(4)}px`
-          );
-
-          const items = Array.from(
-            grid.querySelectorAll(':scope > .atlas-ui-subdivision-block--grid-item')
-          );
-
-          items.forEach((item) => {
-            item.removeAttribute('data-divider-right');
-            item.removeAttribute('data-divider-bottom');
-
-            [
-              '--atlas-divider-v-top',
-              '--atlas-divider-v-bottom',
-              '--atlas-divider-h-left',
-              '--atlas-divider-h-right',
-              '--atlas-divider-snap-x',
-              '--atlas-divider-snap-y',
-            ].forEach((property) => item.style.removeProperty(property));
-          });
-
-          const rects = items.map((item) => ({
-            item,
-            rect: item.getBoundingClientRect(),
-          }));
-
-          // Cas mixte : pathologie(s) directement rattachée(s) à la
-          // sous-catégorie, puis une ou plusieurs subdivisions plus bas.
-          // On réutilise la même ligne horizontale comme point de raccord
-          // pour les pointillés verticaux de subdivision.
-          const directGrid =
-            grid.parentElement?.querySelector(
-              ':scope > .atlas-ui-direct-pathology-grid'
-            ) || null;
-
-          let directDividerTop = null;
-
-          if (directGrid) {
-            const directRect = directGrid.getBoundingClientRect();
-            const midpoint =
-              directRect.bottom + (gridRect.top - directRect.bottom) / 2;
-            const naturalTop = midpoint - halfThickness;
-            const snappedTop = Math.round(naturalTop * dpr) / dpr;
-            const relativeTop = snappedTop - gridRect.top;
-
-            directDividerTop = snappedTop;
-
-            grid.setAttribute('data-after-direct-pathologies', '');
-            grid.style.setProperty(
-              '--atlas-direct-subdivision-divider-top',
-              `${relativeTop.toFixed(4)}px`
-            );
-          } else {
-            grid.removeAttribute('data-after-direct-pathologies');
-            grid.style.removeProperty(
-              '--atlas-direct-subdivision-divider-top'
-            );
-          }
-
-          // Lorsque la sous-catégorie possède déjà son propre séparateur
-          // pointillé au-dessus du contenu, les traits verticaux de subdivision
-          // doivent venir s'y raccorder exactement.
-          const headingRule =
-            panel?.querySelector(
-              ':scope > .atlas-ui-subcategory-heading > .atlas-ui-subcategory-heading-rule'
-            ) ||
-            panel?.querySelector('.atlas-ui-subcategory-heading-rule') ||
-            null;
-
-          const headingRuleTop = headingRule
-            ? headingRule.getBoundingClientRect().top
-            : null;
-
-          // Pour l'extrémité basse, on vise le bord interne réel du panneau
-          // de sous-catégorie, et non la fin du dernier bloc de subdivision.
-          // Cela traverse donc aussi le padding inférieur du panneau.
-          const subdivisionContainerBottom = panelInnerBottom;
-
-          const overlap = (a1, a2, b1, b2) =>
-            Math.min(a2, b2) - Math.max(a1, b1);
-
-          const tolerance = 2;
-
-          const relationFor = (rect, other) => {
-            const horizontalOverlap = overlap(
-              rect.left,
-              rect.right,
-              other.left,
-              other.right
-            );
-            const verticalOverlap = overlap(
-              rect.top,
-              rect.bottom,
-              other.top,
-              other.bottom
-            );
-
-            const gapRight = other.left - rect.right;
-            const gapLeft = rect.left - other.right;
-            const gapBottom = other.top - rect.bottom;
-            const gapTop = rect.top - other.bottom;
-
-            return {
-              right:
-                verticalOverlap > tolerance &&
-                gapRight >= -tolerance &&
-                Math.abs(gapRight - columnGap) <= tolerance,
-              left:
-                verticalOverlap > tolerance &&
-                gapLeft >= -tolerance &&
-                Math.abs(gapLeft - columnGap) <= tolerance,
-              bottom:
-                horizontalOverlap > tolerance &&
-                gapBottom >= -tolerance &&
-                Math.abs(gapBottom - rowGap) <= tolerance,
-              top:
-                horizontalOverlap > tolerance &&
-                gapTop >= -tolerance &&
-                Math.abs(gapTop - rowGap) <= tolerance,
-            };
-          };
-
-          rects.forEach(({ item, rect }, index) => {
-            let hasRightNeighbor = false;
-            let hasLeftNeighbor = false;
-            let hasBottomNeighbor = false;
-            let hasTopNeighbor = false;
-
-            rects.forEach(({ rect: other }, otherIndex) => {
-              if (otherIndex === index) return;
-
-              const relation = relationFor(rect, other);
-              hasRightNeighbor ||= relation.right;
-              hasLeftNeighbor ||= relation.left;
-              hasBottomNeighbor ||= relation.bottom;
-              hasTopNeighbor ||= relation.top;
-            });
-
-            const connectorTop =
-              hasTopNeighbor
-                ? -rowGap / 2
-                : directDividerTop !== null
-                  ? directDividerTop - rect.top
-                  : headingRuleTop !== null
-                    ? headingRuleTop - rect.top
-                    : gridRect.top - rect.top;
-
-            const connectorBottom =
-              hasBottomNeighbor
-                ? -rowGap / 2
-                : rect.bottom - subdivisionContainerBottom;
-
-            item.style.setProperty(
-              '--atlas-divider-v-top',
-              `${connectorTop.toFixed(4)}px`
-            );
-            item.style.setProperty(
-              '--atlas-divider-v-bottom',
-              `${connectorBottom.toFixed(4)}px`
-            );
-
-            item.style.setProperty(
-              '--atlas-divider-h-left',
-              hasLeftNeighbor
-                ? `${(-columnGap / 2).toFixed(4)}px`
-                : `${(panelInnerLeft - rect.left).toFixed(4)}px`
-            );
-            item.style.setProperty(
-              '--atlas-divider-h-right',
-              hasRightNeighbor
-                ? `${(-columnGap / 2).toFixed(4)}px`
-                : `${(rect.right - panelInnerRight).toFixed(4)}px`
-            );
-
-            if (hasRightNeighbor) {
-              const naturalLeft =
-                rect.right + columnGap / 2 - halfThickness;
-              const snappedLeft = Math.round(naturalLeft * dpr) / dpr;
-              const correctionX = snappedLeft - naturalLeft;
-
-              item.style.setProperty(
-                '--atlas-divider-snap-x',
-                `${correctionX.toFixed(4)}px`
-              );
-              item.setAttribute('data-divider-right', '');
-            }
-
-            if (hasBottomNeighbor) {
-              const naturalTop =
-                rect.bottom + rowGap / 2 - halfThickness;
-              const snappedTop = Math.round(naturalTop * dpr) / dpr;
-              const correctionY = snappedTop - naturalTop;
-
-              item.style.setProperty(
-                '--atlas-divider-snap-y',
-                `${correctionY.toFixed(4)}px`
-              );
-              item.setAttribute('data-divider-bottom', '');
-            }
-          });
-        });
-      });
-    };
-
-    snapRules();
-
-    // Important : le scroll peut lui-même être fractionnaire.
-    window.addEventListener('scroll', snapRules, { passive: true });
-    window.addEventListener('resize', snapRules, { passive: true });
-
-    const resizeObserver =
-      typeof ResizeObserver !== 'undefined'
-        ? new ResizeObserver(snapRules)
-        : null;
-
-    if (resizeObserver) {
-      resizeObserver.observe(document.documentElement);
-    }
-
-    const themeObserver =
-      typeof MutationObserver !== 'undefined'
-        ? new MutationObserver(snapRules)
-        : null;
-
-    if (themeObserver) {
-      themeObserver.observe(document.documentElement, {
-        attributes: true,
-        attributeFilter: ['data-theme', 'class'],
-      });
-    }
-
-    const taxonomyRoot = document.querySelector('.atlas-ui-taxonomy');
-    const contentObserver =
-      taxonomyRoot && typeof MutationObserver !== 'undefined'
-        ? new MutationObserver(snapRules)
-        : null;
-
-    if (contentObserver) {
-      contentObserver.observe(taxonomyRoot, {
-        childList: true,
-        subtree: true,
-      });
-    }
-
-    return () => {
-      if (rafId) window.cancelAnimationFrame(rafId);
-      window.removeEventListener('scroll', snapRules);
-      window.removeEventListener('resize', snapRules);
-      resizeObserver?.disconnect();
-      themeObserver?.disconnect();
-      contentObserver?.disconnect();
-    };
-  }, [active]);
-}
-
 const ATLAS_KEY = 'atlas';
 const STRAPI_QA_TYPE = 'qa';
 const STRAPI_QUIZ_TYPE = 'quiz';
@@ -447,7 +38,6 @@ const FALLBACK_PAGE_SIZE = 300;
 
 const CASES_ENDPOINT = import.meta.env.VITE_CASES_ENDPOINT || '/cases';
 const PATHO_ENDPOINT = import.meta.env.VITE_PATHO_ENDPOINT || '/pathologies';
-const ATLAS_TAXONOMY_ENDPOINT = import.meta.env.VITE_ATLAS_TAXONOMY_ENDPOINT || '/atlas-taxonomy';
 const TRAINING_STATS_PUB_STATE = import.meta.env.DEV ? 'preview' : 'live';
 const CASE_THEME_RELATION = import.meta.env.VITE_CASE_THEME_RELATION || 'doc_themes';
 
@@ -462,108 +52,6 @@ const UNTHEMED_THEME = {
 
 const UNCLASSIFIED_ATLAS_CATEGORY = 'Sans catégorie';
 
-// Les grandes catégories de l’Atlas sont triées automatiquement par ordre
-// alphabétique français. Aucun ordre de catégorie n’est maintenu manuellement ici.
-const ATLAS_SUBCATEGORY_ORDER = {
-  'Variations anatomiques, physiologiques et états bénins fréquents': [
-    'Variations anatomiques et physiologiques orales',
-    'Variations et affections bénignes de la langue',
-  ],
-  'Anomalies du développement et pathologies dentaires': [
-    'Anomalies du développement',
-    'Anomalies dentaires et de l’éruption',
-    'Altérations et traumatismes dentaires',
-  ],
-  'Pathologies gingivales et parodontales': [
-    'Gingivites et maladies parodontales inflammatoires',
-    'Accroissements et hyperplasies gingivales',
-  ],
-  'Kystes des maxillaires': [
-    'Kystes du développement',
-    'Kystes odontogènes inflammatoires',
-    'Kystes liés à l’éruption',
-  ],
-  // Compatibilité pendant la migration vers deux grandes catégories.
-  'Kystes et pseudokystes des maxillaires': [
-    'Kystes du développement',
-    'Kystes odontogènes inflammatoires',
-    'Kystes liés à l’éruption',
-    'Pseudokystes et cavités osseuses',
-  ],
-  'Tumeurs et autres lésions osseuses ou odontogènes des maxillaires': [
-    'Tumeurs odontogènes bénignes épithéliales',
-    'Tumeurs odontogènes bénignes mixtes',
-    'Tumeurs odontogènes bénignes mésenchymateuses',
-    'Lésions à cellules géantes',
-    'Lésions fibro-osseuses et dysplasies',
-    'Tumeurs osseuses bénignes',
-    'Lésions osseuses réactionnelles ou iatrogènes',
-    'Tumeurs odontogènes malignes',
-    'Tumeurs osseuses malignes',
-    'Autres tumeurs bénignes des maxillaires',
-  ],
-  'Lésions réactionnelles et traumatiques des tissus mous': [
-    'Hyperplasies et pseudotumeurs réactionnelles',
-    'Lésions traumatiques et frictionnelles',
-    'Lésions thermiques et irritatives',
-    'Lésions iatrogènes des tissus mous',
-  ],
-  'Pathologies des glandes salivaires': [
-    'Pathologies obstructives et rétentionnelles',
-    'Pathologies inflammatoires et infectieuses',
-    'Pathologies réactionnelles et ischémiques',
-    'Troubles fonctionnels',
-    'Tumeurs salivaires bénignes',
-    'Tumeurs salivaires malignes',
-  ],
-  'Pathologies infectieuses et complications': [
-    'Infections odontogènes',
-    'Complications infectieuses à distance',
-    'Autres infections bactériennes',
-    'Infections virales',
-    'Infections fongiques',
-  ],
-  'Pathologies inflammatoires, immunitaires, bulleuses et ulcéreuses': [
-    'Pathologies aphteuses',
-    'Pathologies bulleuses',
-    'Pathologies immuno-inflammatoires',
-    'Autres lésions inflammatoires',
-  ],
-  'Pathologies des lèvres et périorales': [
-    'Chéilites',
-    'Lésions vasculaires',
-    'Lésions cutanéo-labiales et périorales',
-  ],
-  'Tumeurs bénignes des tissus mous et de la muqueuse': [
-    'Tumeurs épithéliales',
-    'Tumeurs mésenchymateuses',
-    'Tumeurs d’histogenèse particulière ou incertaine',
-  ],
-  'Tumeurs malignes de la cavité orale': [
-    'Tumeurs épithéliales',
-    'Tumeurs mélanocytaires',
-    'Tumeurs vasculaires et mésenchymateuses',
-    'Métastases',
-    'Hémopathies malignes',
-  ],
-  'Lésions pigmentées et vasculaires': [
-    'Pigmentations',
-    'Lésions vasculaires',
-  ],
-  'Maladies systémiques, génétiques et hématologiques à manifestations orales': [
-    'Maladies inflammatoires et immunitaires systémiques',
-    'Maladies hématologiques et immunitaires',
-    'Maladies et syndromes génétiques',
-    'Syndromes auto-inflammatoires',
-    'Maladies osseuses systémiques',
-  ],
-  'Douleurs, troubles fonctionnels et signes cervico-faciaux': [
-    'Douleurs et troubles fonctionnels',
-    'Signes cliniques cervico-faciaux',
-  ],
-};
-
-
 const LIST_CACHE = new Map();
 
 // Cache strictement mémoire : tant que la SPA reste ouverte, la liste déjà chargée
@@ -571,9 +59,7 @@ const LIST_CACHE = new Map();
 // l'onglet ou une nouvelle session recréent le bundle JavaScript et vident ce cache,
 // ce qui déclenche alors naturellement un nouveau fetch Strapi.
 
-// Même politique pour la taxonomie Atlas : aucune revalidation automatique pendant
-// la navigation interne. Elle sera rechargée lors d'un vrai reload / nouvelle session.
-let ATLAS_TAXONOMY_CACHE = null;
+// Le cache de taxonomie est partagé avec le routeur dans AtlasTaxonomy.js.
 
 function readListCache(key) {
   return LIST_CACHE.get(key) || null;
@@ -634,278 +120,6 @@ function normalizeClassifications(value) {
     .filter((entry) => entry.category || entry.categoryId);
 }
 
-function normalizeAtlasTaxonomy(value) {
-  const node = normalizeNode(value?.data ?? value);
-  const taxonomy = node?.taxonomy ?? value?.taxonomy ?? null;
-
-  if (!taxonomy || typeof taxonomy !== 'object' || Array.isArray(taxonomy)) return null;
-  return taxonomy;
-}
-
-/* =========================
-   Layout déclaratif de la taxonomie
-   - layout appartient au parent et décrit l'organisation de ses enfants
-   - placement appartient à l'enfant et décrit sa place dans la grille du parent
-   ========================= */
-
-function normalizeAtlasLayout(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  if (String(value.mode || '').trim() !== 'grid') return null;
-
-  const rawColumns = Number(value.columns);
-  if (!Number.isFinite(rawColumns)) return null;
-
-  const columns = Math.min(12, Math.max(1, Math.floor(rawColumns)));
-  return { mode: 'grid', columns };
-}
-
-function normalizeAtlasPlacement(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-
-  const rawOrder = Number(value.order);
-  const rawSpan = Number(value.span);
-  const hasExplicitRowSpan = Object.prototype.hasOwnProperty.call(value, 'rowSpan');
-  const rawRowSpan = hasExplicitRowSpan ? Number(value.rowSpan) : NaN;
-
-  const order = Number.isFinite(rawOrder) ? rawOrder : null;
-  const span = Number.isFinite(rawSpan)
-    ? Math.min(12, Math.max(1, Math.floor(rawSpan)))
-    : 1;
-  const rowSpan = hasExplicitRowSpan && Number.isFinite(rawRowSpan)
-    ? Math.min(12, Math.max(1, Math.floor(rawRowSpan)))
-    : null;
-
-  return { order, span, rowSpan };
-}
-
-function atlasGridColumns(layout) {
-  return layout?.mode === 'grid' && Number.isFinite(layout?.columns)
-    ? Math.min(12, Math.max(1, Math.floor(layout.columns)))
-    : 0;
-}
-
-function atlasPlacementSpan(placement, columns) {
-  const maxColumns = Math.max(1, Number(columns) || 1);
-  const rawSpan = Number(placement?.span);
-  if (!Number.isFinite(rawSpan)) return 1;
-  return Math.min(maxColumns, Math.max(1, Math.floor(rawSpan)));
-}
-
-function atlasPlacementRowSpan(placement) {
-  if (!placement || placement.rowSpan === null || placement.rowSpan === undefined) return null;
-  const rawRowSpan = Number(placement.rowSpan);
-  if (!Number.isFinite(rawRowSpan)) return null;
-  return Math.min(12, Math.max(1, Math.floor(rawRowSpan)));
-}
-
-function atlasGridUsesRowSpan(items) {
-  return (Array.isArray(items) ? items : []).some((item) => {
-    const rowSpan = atlasPlacementRowSpan(item?.placement);
-    return Number.isFinite(rowSpan) && rowSpan > 1;
-  });
-}
-
-function buildAtlasGridPlacementHints(items, columns) {
-  const source = Array.isArray(items) ? items : [];
-  const columnCount = Math.max(1, Number(columns) || 1);
-  const hints = new Map();
-  const occupied = [];
-  const anchors = [];
-
-  const ensureRows = (count) => {
-    while (occupied.length < count) {
-      occupied.push(Array(columnCount).fill(false));
-    }
-  };
-
-  const isFree = (rowStart, columnStart, rowSpan, columnSpan) => {
-    if (columnStart < 1 || columnStart + columnSpan - 1 > columnCount) return false;
-    if (rowStart < 1) return false;
-
-    ensureRows(rowStart + rowSpan - 1);
-
-    for (let row = rowStart; row < rowStart + rowSpan; row += 1) {
-      for (let col = columnStart; col < columnStart + columnSpan; col += 1) {
-        if (occupied[row - 1][col - 1]) return false;
-      }
-    }
-    return true;
-  };
-
-  const occupy = (rowStart, columnStart, rowSpan, columnSpan) => {
-    ensureRows(rowStart + rowSpan - 1);
-    for (let row = rowStart; row < rowStart + rowSpan; row += 1) {
-      for (let col = columnStart; col < columnStart + columnSpan; col += 1) {
-        occupied[row - 1][col - 1] = true;
-      }
-    }
-  };
-
-  const findInsideAnchorBand = (rowSpan, columnSpan) => {
-    for (let index = anchors.length - 1; index >= 0; index -= 1) {
-      const anchor = anchors[index];
-      const rowEnd = anchor.rowStart + anchor.rowSpan - 1;
-
-      // Priorité à la zone située à droite de l'ancre.
-      const rightStart = anchor.columnStart + anchor.columnSpan;
-      if (rightStart <= columnCount) {
-        for (let row = anchor.rowStart; row <= rowEnd; row += 1) {
-          if (row + rowSpan - 1 > rowEnd) break;
-          for (let col = rightStart; col <= columnCount - columnSpan + 1; col += 1) {
-            if (isFree(row, col, rowSpan, columnSpan)) {
-              return { rowStart: row, columnStart: col };
-            }
-          }
-        }
-      }
-
-      // Puis la zone située à gauche de l'ancre.
-      const leftEnd = anchor.columnStart - 1;
-      if (leftEnd >= 1) {
-        for (let row = anchor.rowStart; row <= rowEnd; row += 1) {
-          if (row + rowSpan - 1 > rowEnd) break;
-          for (let col = 1; col <= leftEnd - columnSpan + 1; col += 1) {
-            if (isFree(row, col, rowSpan, columnSpan)) {
-              return { rowStart: row, columnStart: col };
-            }
-          }
-        }
-      }
-    }
-
-    return null;
-  };
-
-  const findNormalPosition = (rowSpan, columnSpan) => {
-    for (let row = 1; ; row += 1) {
-      for (let col = 1; col <= columnCount - columnSpan + 1; col += 1) {
-        if (isFree(row, col, rowSpan, columnSpan)) {
-          return { rowStart: row, columnStart: col };
-        }
-      }
-    }
-  };
-
-  for (const item of source) {
-    const columnSpan = atlasPlacementSpan(item?.placement, columnCount);
-    const explicitRowSpan = atlasPlacementRowSpan(item?.placement);
-    const rowSpan = explicitRowSpan ?? 1;
-
-    const position =
-      findInsideAnchorBand(rowSpan, columnSpan) ||
-      findNormalPosition(rowSpan, columnSpan);
-
-    occupy(position.rowStart, position.columnStart, rowSpan, columnSpan);
-
-    hints.set(item, {
-      rowStart: position.rowStart,
-      columnStart: position.columnStart,
-      rowSpan,
-      columnSpan,
-    });
-
-    if (rowSpan > 1) {
-      anchors.push({
-        rowStart: position.rowStart,
-        columnStart: position.columnStart,
-        rowSpan,
-        columnSpan,
-      });
-    }
-  }
-
-  return hints;
-}
-
-/*
- * Placement vertical semi-automatique :
- *
- * - rowSpan absent : élément automatique ; il conserve sa place normale.
- *
- * - rowSpan: 1 explicite : élément volontairement compté comme une rangée.
- *
- * - rowSpan > 1 : ancre verticale.
- *
- * Lorsqu'une ancre arrive APRES plusieurs rowSpan:1 explicites, elle doit
- * rester visuellement du côté où son ordre la place. Exemple :
- *
- *   A (1), B (1), C (2)
- *
- * devient pour CSS Grid :
- *
- *   A, C, B
- *
- * ce qui donne, avec des span 2 dans une grille de 4 colonnes :
- *
- *   ┌──────────────┬──────────────┐
- *   │ A            │ C            │
- *   ├──────────────┤ rowspan 2    │
- *   │ B            │              │
- *   └──────────────┴──────────────┘
- *
- * L'ancre ne "remonte" donc pas à gauche : elle s'insère après le premier
- * élément explicite, puis les autres rowSpan:1 complètent la colonne opposée.
- *
- * Si l'ancre est déjà en première position, elle reste naturellement à gauche.
- * Un élément sans rowSpan coupe la séquence explicite.
- */
-function arrangeAtlasGridItems(items) {
-  const source = Array.isArray(items) ? items : [];
-  const result = [];
-  let explicitRun = [];
-
-  const flushExplicitRun = () => {
-    if (!explicitRun.length) return;
-
-    const arranged = [];
-    let pendingSingles = [];
-
-    for (const item of explicitRun) {
-      const rowSpan = atlasPlacementRowSpan(item?.placement);
-
-      if (Number.isFinite(rowSpan) && rowSpan > 1) {
-        if (pendingSingles.length > 0) {
-          // Conserve le premier groupe à gauche et place l'ancre à droite.
-          arranged.push(pendingSingles[0], item, ...pendingSingles.slice(1));
-        } else {
-          // L'ancre était déjà la première : elle reste à gauche.
-          arranged.push(item);
-        }
-        pendingSingles = [];
-      } else {
-        pendingSingles.push(item);
-      }
-    }
-
-    arranged.push(...pendingSingles);
-    result.push(...arranged);
-    explicitRun = [];
-  };
-
-  for (const item of source) {
-    const rowSpan = atlasPlacementRowSpan(item?.placement);
-
-    if (rowSpan === null) {
-      flushExplicitRun();
-      result.push(item);
-    } else {
-      explicitRun.push(item);
-    }
-  }
-
-  flushExplicitRun();
-  return result;
-}
-
-function compareAtlasPlacements(a, b, fallback = null) {
-  const ao = Number.isFinite(a?.placement?.order) ? a.placement.order : Number.POSITIVE_INFINITY;
-  const bo = Number.isFinite(b?.placement?.order) ? b.placement.order : Number.POSITIVE_INFINITY;
-
-  if (ao !== bo) return ao - bo;
-  if (typeof fallback === 'function') return fallback(a, b);
-  return compareAtlasLabels(a?.label, b?.label);
-}
-
 function buildAtlasTaxonomyIndex(taxonomy) {
   if (!taxonomy || typeof taxonomy !== 'object') return null;
 
@@ -917,6 +131,14 @@ function buildAtlasTaxonomyIndex(taxonomy) {
       enabled: tab?.enabled !== false,
     }))
     .filter((tab) => tab.id && tab.label);
+
+  const themes = (Array.isArray(taxonomy.themes) ? taxonomy.themes : [])
+    .map((theme) => ({
+      id: String(theme?.id || '').trim(),
+      label: String(theme?.label || theme?.id || '').trim(),
+    }))
+    .filter((theme) => theme.id && theme.label);
+  const themeById = new Map(themes.map((theme) => [theme.id, theme]));
 
   const categories = [];
   const categoryById = new Map();
@@ -933,8 +155,9 @@ function buildAtlasTaxonomyIndex(taxonomy) {
       tabs: Array.from(
         new Set((Array.isArray(category?.tabs) ? category.tabs : []).map((tabId) => String(tabId || '').trim()).filter(Boolean))
       ),
-      layout: normalizeAtlasLayout(category?.layout),
-      placement: normalizeAtlasPlacement(category?.placement),
+      themeId: themeById.has(String(category?.themeId || '').trim())
+        ? String(category.themeId).trim() : null,
+      order: categories.length,
     };
 
     categories.push(normalizedCategory);
@@ -948,8 +171,7 @@ function buildAtlasTaxonomyIndex(taxonomy) {
         id: subId,
         label: String(subcategory?.label || subId).trim() || subId,
         categoryId: id,
-        layout: normalizeAtlasLayout(subcategory?.layout),
-        placement: normalizeAtlasPlacement(subcategory?.placement),
+        order: subcategoryById.size,
       });
 
       for (const subdivision of Array.isArray(subcategory?.subdivisions) ? subcategory.subdivisions : []) {
@@ -961,13 +183,13 @@ function buildAtlasTaxonomyIndex(taxonomy) {
           label: String(subdivision?.label || divId).trim() || divId,
           subcategoryId: subId,
           categoryId: id,
-          placement: normalizeAtlasPlacement(subdivision?.placement),
+          order: subdivisionById.size,
         });
       }
     }
   }
 
-  return { tabs, categories, categoryById, subcategoryById, subdivisionById };
+  return { tabs, themes, categories, categoryById, subcategoryById, subdivisionById };
 }
 
 function resolveAtlasClassification(entry, taxonomyIndex) {
@@ -1016,28 +238,13 @@ function normalizeGeneralFor(value) {
 }
 
 
-function makeOrderMap(values) {
-  return new Map((Array.isArray(values) ? values : []).map((value, index) => [value, index]));
-}
-
-const ATLAS_SUBCATEGORY_ORDER_MAP = Object.fromEntries(
-  Object.entries(ATLAS_SUBCATEGORY_ORDER).map(([category, values]) => [category, makeOrderMap(values)])
-);
-
-function compareAtlasLabels(a, b, orderMap = null) {
-  const aLabel = String(a || '');
-  const bLabel = String(b || '');
-
-  if (aLabel === UNCLASSIFIED_ATLAS_CATEGORY && bLabel !== UNCLASSIFIED_ATLAS_CATEGORY) return 1;
-  if (bLabel === UNCLASSIFIED_ATLAS_CATEGORY && aLabel !== UNCLASSIFIED_ATLAS_CATEGORY) return -1;
-
-  if (orderMap) {
-    const ai = orderMap.has(aLabel) ? orderMap.get(aLabel) : Number.POSITIVE_INFINITY;
-    const bi = orderMap.has(bLabel) ? orderMap.get(bLabel) : Number.POSITIVE_INFINITY;
-    if (ai !== bi) return ai - bi;
-  }
-
-  return aLabel.localeCompare(bLabel, 'fr', { sensitivity: 'base', numeric: true });
+// L’ordre des tableaux du registre est la source de vérité. Les anciens
+// libellés sans ID restent affichables en fin de branche (tri alphabétique).
+function compareAtlasNodes(a, b) {
+  const ao = a.order ?? Number.POSITIVE_INFINITY;
+  const bo = b.order ?? Number.POSITIVE_INFINITY;
+  if (ao !== bo) return ao - bo;
+  return String(a.label || '').localeCompare(String(b.label || ''), 'fr', { sensitivity: 'base', numeric: true });
 }
 
 function itemIdentity(item) {
@@ -1092,8 +299,8 @@ function buildAtlasCategorySections(items, taxonomyIndex = null, allowedCategory
           key: categoryKey,
           id: categoryId || null,
           label: categoryLabel,
-          layout: categoryMeta?.layout || null,
-          placement: categoryMeta?.placement || null,
+          themeId: categoryMeta?.themeId || null,
+          order: categoryMeta?.order,
           generalItems: [],
           generalSeen: new Set(),
           directItems: [],
@@ -1123,8 +330,7 @@ function buildAtlasCategorySections(items, taxonomyIndex = null, allowedCategory
           key: subcategoryKey,
           id: subcategoryId || null,
           label: subcategoryLabel,
-          layout: subcategoryMeta?.layout || null,
-          placement: subcategoryMeta?.placement || null,
+          order: subcategoryMeta?.order,
           generalItems: [],
           generalSeen: new Set(),
           directItems: [],
@@ -1154,7 +360,7 @@ function buildAtlasCategorySections(items, taxonomyIndex = null, allowedCategory
           key: subdivisionKey,
           id: subdivisionId || null,
           label: subdivisionLabel,
-          placement: subdivisionMeta?.placement || null,
+          order: subdivisionMeta?.order,
           generalItems: [],
           generalSeen: new Set(),
           directItems: [],
@@ -1175,60 +381,28 @@ function buildAtlasCategorySections(items, taxonomyIndex = null, allowedCategory
     }
   }
 
+  const serializeNode = (node) => ({
+    key: node.key,
+    id: node.id,
+    label: node.label,
+    generalItems: node.generalItems.sort(compareByTitleAsc),
+    directItems: node.directItems.sort(compareByTitleAsc),
+  });
+
   return Array.from(categories.values())
-    .sort((a, b) => compareAtlasLabels(a.label, b.label))
-    .map((category) => {
-      const subOrder = ATLAS_SUBCATEGORY_ORDER_MAP[category.label] || null;
-      const categoryUsesGrid = atlasGridColumns(category.layout) > 0;
-      const subcategories = Array.from(category.subcategories.values());
-
-      subcategories.sort((a, b) => {
-        if (categoryUsesGrid) {
-          return compareAtlasPlacements(
-            a,
-            b,
-            (left, right) => compareAtlasLabels(left.label, right.label, subOrder)
-          );
-        }
-        return compareAtlasLabels(a.label, b.label, subOrder);
-      });
-
-      return {
-        key: category.key,
-        id: category.id,
-        label: category.label,
-        layout: category.layout || null,
-        placement: category.placement || null,
-        generalItems: category.generalItems.sort(compareByTitleAsc),
-        directItems: category.directItems.sort(compareByTitleAsc),
-        subcategories: subcategories.map((subcategory) => {
-          const subdivisionUsesGrid = atlasGridColumns(subcategory.layout) > 0;
-          const subdivisions = Array.from(subcategory.subdivisions.values());
-
-          if (subdivisionUsesGrid) {
-            subdivisions.sort((a, b) => compareAtlasPlacements(a, b));
-          }
-
-          return {
-            key: subcategory.key,
-            id: subcategory.id,
-            label: subcategory.label,
-            layout: subcategory.layout || null,
-            placement: subcategory.placement || null,
-            generalItems: subcategory.generalItems.sort(compareByTitleAsc),
-            directItems: subcategory.directItems.sort(compareByTitleAsc),
-            subdivisions: subdivisions.map((subdivision) => ({
-              key: subdivision.key,
-              id: subdivision.id,
-              label: subdivision.label,
-              placement: subdivision.placement || null,
-              generalItems: subdivision.generalItems.sort(compareByTitleAsc),
-              directItems: subdivision.directItems.sort(compareByTitleAsc),
-            })),
-          };
-        }),
-      };
-    });
+    .sort(compareAtlasNodes)
+    .map((category) => ({
+      ...serializeNode(category),
+      themeId: category.themeId,
+      subcategories: Array.from(category.subcategories.values())
+        .sort(compareAtlasNodes)
+        .map((subcategory) => ({
+          ...serializeNode(subcategory),
+          subdivisions: Array.from(subcategory.subdivisions.values())
+            .sort(compareAtlasNodes)
+            .map(serializeNode),
+        })),
+    }));
 }
 
 function getCaseThemesValue(item) {
@@ -1509,10 +683,10 @@ export default function CasCliniques() {
   // Important pour les retours depuis CaseDetail : la taxonomie mise en cache est
   // utilisée dès le PREMIER rendu. On évite ainsi un rendu Atlas intermédiaire vide.
   const [atlasTaxonomy, setAtlasTaxonomy] = useState(() =>
-    isAtlasHub && !isAtlasSearch ? ATLAS_TAXONOMY_CACHE : null
+    isAtlasHub && !isAtlasSearch ? getCachedAtlasTaxonomy() : null
   );
   const [atlasTaxonomyLoading, setAtlasTaxonomyLoading] = useState(
-    () => isAtlasHub && !isAtlasSearch && !ATLAS_TAXONOMY_CACHE
+    () => isAtlasHub && !isAtlasSearch && !getCachedAtlasTaxonomy()
   );
   const [atlasTaxonomyError, setAtlasTaxonomyError] = useState('');
 
@@ -1647,48 +821,24 @@ export default function CasCliniques() {
     }
 
     let ignore = false;
-    const controller = new AbortController();
-    const cachedTaxonomy = ATLAS_TAXONOMY_CACHE;
-
+    const cachedTaxonomy = getCachedAtlasTaxonomy();
     if (cachedTaxonomy) {
       setAtlasTaxonomy(cachedTaxonomy);
       setAtlasTaxonomyLoading(false);
       setAtlasTaxonomyError('');
-      // Pendant la vie de la SPA, la taxonomie en mémoire fait foi.
-      // Un reload réel / nouvelle session remet ATLAS_TAXONOMY_CACHE à null.
-      return () => controller.abort();
+      return undefined;
     }
 
-    async function loadAtlasTaxonomy() {
-      if (!cachedTaxonomy) setAtlasTaxonomyLoading(true);
-      setAtlasTaxonomyError('');
-
-      try {
-        const data = await strapiFetch(ATLAS_TAXONOMY_ENDPOINT, {
-          params: { fields: ['taxonomy'] },
-          options: { signal: controller.signal },
-        });
-
-        if (ignore) return;
-        const taxonomy = normalizeAtlasTaxonomy(data);
-        if (!taxonomy) throw new Error('Taxonomie Atlas absente ou invalide.');
-
-        ATLAS_TAXONOMY_CACHE = taxonomy;
-        setAtlasTaxonomy(taxonomy);
-      } catch (e) {
-        if (!ignore && !isAbortError(e) && !cachedTaxonomy) {
-          setAtlasTaxonomyError(e?.message || 'Erreur de chargement de la taxonomie Atlas');
-        }
-      } finally {
-        if (!ignore && !cachedTaxonomy) setAtlasTaxonomyLoading(false);
-      }
-    }
-
-    loadAtlasTaxonomy();
-    return () => {
-      ignore = true;
-      controller.abort();
-    };
+    setAtlasTaxonomyLoading(true);
+    setAtlasTaxonomyError('');
+    loadAtlasTaxonomy().then((taxonomy) => {
+      if (!ignore) setAtlasTaxonomy(taxonomy);
+    }).catch((error) => {
+      if (!ignore) setAtlasTaxonomyError(error?.message || 'Erreur de chargement de la taxonomie Atlas');
+    }).finally(() => {
+      if (!ignore) setAtlasTaxonomyLoading(false);
+    });
+    return () => { ignore = true; };
   }, [isAtlasHub, isAtlasSearch]);
 
 
@@ -1977,7 +1127,7 @@ const nextItems = normalized.map((it) => ({ ...it, __entity: 'case' }));
     return sortedItems.filter((item) => itemBelongsToAtlasCategories(item, activeAtlasCategoryIds));
   }, [sortedItems, isAtlasHub, tab, atlasTaxonomyIndex, activeAtlasTabId, activeAtlasCategoryIds]);
 
-  // Atlas : classification pédagogique Catégorie > Sous-catégorie > Subdivision facultative.
+  // Atlas : classification pédagogique Thème > Catégorie > Sous-catégorie > Subdivision.
   // Une même pathologie peut apparaître dans plusieurs branches si plusieurs
   // composants `classification` sont présents dans Strapi.
   const atlasCategorySections = useMemo(() => {
@@ -2053,6 +1203,7 @@ const nextItems = normalized.map((it) => ({ ...it, __entity: 'case' }));
 
     const isPathology = entity === 'pathology';
     const itemView = typeof forcedView === 'string' ? forcedView : view;
+    const isAtlasCatalogue = itemView === 'atlas-list';
     const isListView = itemView === 'list';
 
     // Les badges complets restent transmis au détail de la pathologie, mais ne sont
@@ -2089,32 +1240,32 @@ const nextItems = normalized.map((it) => ({ ...it, __entity: 'case' }));
             prefetch: { slug, title: titleText, type: attrs?.type || null },
           };
 
-    // Atlas et Entraînement utilisent volontairement exactement le même
-    // composant visuel. Les seules différences sont les données affichées
-    // (par exemple les badges Atlas), jamais les classes ni la structure CSS.
-    const cardClass = `display-card ${isListView ? 'display-card--list' : 'display-card--cards'}`;
+    // Le catalogue Atlas a sa propre géométrie ; les autres vues gardent
+    // exactement les classes historiques de DisplayShared.css.
+    const cardClass = isAtlasCatalogue
+      ? 'atlas-catalogue-card'
+      : `display-card ${isListView ? 'display-card--list' : 'display-card--cards'}`;
+    const prefix = isAtlasCatalogue ? 'atlas-catalogue-card' : 'display-card';
 
     const Inner = (
       <>
         <div
-          className={coverUrl ? 'display-card-thumb' : 'display-card-thumb display-card-thumb--empty'}
+          className={`${prefix}-thumb${coverUrl ? '' : ` ${prefix}-thumb--empty`}`}
           aria-hidden="true"
         >
-          {coverUrl && (
-            <img
-              className="display-card-thumb-img"
-              src={coverUrl}
-              alt=""
-              loading="lazy"
-              decoding="async"
-              fetchPriority="low"
-              draggable="false"
-            />
-          )}
+          {coverUrl ? (
+            <img className={`${prefix}-thumb-img`} src={coverUrl} alt=""
+              loading="lazy" decoding="async" fetchPriority="low" draggable="false" />
+          ) : isAtlasCatalogue ? (
+            <svg viewBox="0 0 48 36" fill="none" aria-hidden="true">
+              <rect x="1.5" y="1.5" width="45" height="33" rx="3" stroke="currentColor" strokeWidth="1.5" />
+              <circle cx="13" cy="11" r="3" fill="currentColor" opacity=".55" />
+              <path d="M4 29 16 17 24 24 33 13 44 29" fill="currentColor" opacity=".55" />
+            </svg>
+          ) : null}
         </div>
-
-        <div className="display-card-body">
-          <h3 className="display-card-title">{titleText}</h3>
+        <div className={`${prefix}-body`}>
+          <h3 className={`${prefix}-title`}>{titleText}</h3>
         </div>
       </>
     );
@@ -2124,7 +1275,7 @@ const nextItems = normalized.map((it) => ({ ...it, __entity: 'case' }));
         {Inner}
       </Link>
     ) : (
-      <div key={key} className={`${cardClass} display-card--disabled`} title="Slug manquant">
+      <div key={key} className={`${cardClass} ${prefix}--disabled`} title="Slug manquant">
         {Inner}
       </div>
     );
@@ -2169,399 +1320,10 @@ const nextItems = normalized.map((it) => ({ ...it, __entity: 'case' }));
     );
   };
 
-  const renderAtlasSubcategories = (category) => {
-    const sourceSubcategories = Array.isArray(category?.subcategories) ? category.subcategories : [];
-    if (sourceSubcategories.length === 0) return null;
-
-    // Le layout taxonomique est indépendant du mode visuel des pathologies.
-    // Le toggle Liste / Cartes ne change donc que la représentation des fiches,
-    // jamais l'organisation catégorie → sous-catégorie → subdivision.
-    const categoryGridColumns = atlasGridColumns(category?.layout);
-    const useCategoryGrid = categoryGridColumns > 0;
-    const subcategories = useCategoryGrid
-      ? arrangeAtlasGridItems(sourceSubcategories)
-      : sourceSubcategories;
-    const categoryPlacementHints =
-      useCategoryGrid && atlasGridUsesRowSpan(subcategories)
-        ? buildAtlasGridPlacementHints(subcategories, categoryGridColumns)
-        : null;
-
-    return (
-      <div
-        className={`atlas-ui-subcategory-stack ${
-          useCategoryGrid ? 'atlas-ui-subcategory-stack--grid' : ''
-        }`}
-        style={
-          useCategoryGrid
-            ? { '--atlas-ui-layout-columns': categoryGridColumns }
-            : undefined
-        }
-      >
-        {subcategories.map((subcategory) => {
-          const generalItems = Array.isArray(subcategory?.generalItems) ? subcategory.generalItems : [];
-          const directItems = Array.isArray(subcategory?.directItems) ? subcategory.directItems : [];
-          const subdivisions = Array.isArray(subcategory?.subdivisions) ? subcategory.subdivisions : [];
-          const hasSubdivisions = subdivisions.length > 0;
-          const showGeneralInHeading = view === 'list' && generalItems.length > 0;
-
-          const explicitSubcategoryGridColumns = atlasGridColumns(subcategory?.layout);
-
-          const parentGridSpan = useCategoryGrid
-            ? atlasPlacementSpan(subcategory?.placement, categoryGridColumns)
-            : 1;
-          const parentGridRowSpan = useCategoryGrid
-            ? atlasPlacementRowSpan(subcategory?.placement)
-            : 1;
-          const parentGridHint = categoryPlacementHints?.get(subcategory) || null;
-
-          // Si la catégorie parente est déjà une grille, une sous-catégorie qui
-          // n'a pas de layout explicite hérite automatiquement d'une grille interne
-          // correspondant à sa propre largeur. Exemple : catégorie en 4 colonnes +
-          // sous-catégorie span 2 => 2 colonnes de pathologies à l'intérieur.
-          // Un layout explicite sur la sous-catégorie garde toujours la priorité.
-          const inheritsCategoryGrid = explicitSubcategoryGridColumns === 0 && useCategoryGrid;
-          const subdivisionGridColumns = explicitSubcategoryGridColumns > 0
-            ? explicitSubcategoryGridColumns
-            : inheritsCategoryGrid
-              ? parentGridSpan
-              : 0;
-
-          // Un layout de sous-catégorie s'applique à son contenu même lorsqu'il
-          // n'existe aucun niveau « subdivision ». Lorsqu'il est hérité de la
-          // catégorie, on adopte aussi le nouveau langage visuel minimaliste.
-          const useSubcategoryGrid = subdivisionGridColumns > 0;
-          const useSubdivisionGrid = useSubcategoryGrid && hasSubdivisions;
-
-          const subcategoryUsesFullRow = useCategoryGrid && parentGridSpan >= categoryGridColumns;
-
-          const panelStyle = useCategoryGrid
-            ? {
-                '--atlas-ui-placement-span': parentGridSpan,
-                ...(parentGridRowSpan !== null
-                  ? { '--atlas-ui-placement-row-span': parentGridRowSpan }
-                  : {}),
-                ...(parentGridHint
-                  ? {
-                      gridColumn: `${parentGridHint.columnStart} / span ${parentGridSpan}`,
-                      gridRow: `${parentGridHint.rowStart} / span ${parentGridHint.rowSpan}`,
-                    }
-                  : {
-                      gridColumn: `span ${parentGridSpan}`,
-                      ...(parentGridRowSpan !== null
-                        ? { gridRow: `span ${parentGridRowSpan}` }
-                        : {}),
-                    }),
-              }
-            : undefined;
-
-          // En vue Cartes, la fiche générale reste une carte normale : seule la vue
-          // Liste la déplace dans le cartouche bleu de sous-catégorie.
-          const contentDirectItems = view === 'list'
-            ? directItems
-            : [...generalItems, ...directItems].sort(compareByTitleAsc);
-
-          // Nouveau mode : la sous-catégorie devient un bandeau horizontal et ses
-          // subdivisions deviennent des blocs placés dans une grille déclarative.
-          if (useSubcategoryGrid) {
-            return (
-              <section
-                key={subcategory.key}
-                className={`atlas-ui-subcategory-panel atlas-ui-subcategory-panel--layout-grid ${
-                  hasSubdivisions ? 'atlas-ui-subcategory-panel--has-subdivisions' : 'atlas-ui-subcategory-panel--no-subdivisions'
-                } ${useCategoryGrid ? 'atlas-ui-subcategory-panel--grid-item' : ''
-                } ${subcategoryUsesFullRow ? 'atlas-ui-subcategory-panel--full-row' : ''} ${showGeneralInHeading ? 'atlas-ui-subcategory-panel--has-general' : ''}`}
-                style={panelStyle}
-                data-span={useCategoryGrid ? parentGridSpan : undefined}
-                data-row-span={useCategoryGrid && parentGridRowSpan !== null ? parentGridRowSpan : undefined}
-                data-row-span-mode={useCategoryGrid ? (parentGridRowSpan === null ? 'auto' : 'explicit') : undefined}
-                aria-label={subcategory.label}
-              >
-                <div className="atlas-ui-subcategory-heading">
-                  <div className="atlas-ui-subcategory-main">
-                    <h3 className="atlas-ui-subcategory-title">{subcategory.label}</h3>
-
-                    {showGeneralInHeading && (
-                      <div className="atlas-ui-general-pathology-list" aria-label="Fiche générale">
-                        {generalItems.map(renderGeneralPathologyLink)}
-                      </div>
-                    )}
-                  </div>
-
-                  <span
-                    className="atlas-ui-subcategory-heading-rule"
-                    aria-hidden="true"
-                  />
-                </div>
-
-                <div className="atlas-ui-subcategory-content atlas-ui-subcategory-content--layout-grid">
-                  {contentDirectItems.length > 0 && (
-                    <div
-                      className={`display-grid display-grid--panel display-grid--${view} atlas-ui-direct-pathology-grid`}
-                      style={{ '--atlas-ui-layout-columns': subdivisionGridColumns }}
-                      aria-label={`${subcategory.label} — pathologies`}
-                    >
-                      {contentDirectItems.map(renderItem)}
-                    </div>
-                  )}
-
-                  {useSubdivisionGrid && (() => {
-                    const arrangedSubdivisions = arrangeAtlasGridItems(subdivisions);
-                    const subdivisionPlacementHints =
-                      atlasGridUsesRowSpan(arrangedSubdivisions)
-                        ? buildAtlasGridPlacementHints(arrangedSubdivisions, subdivisionGridColumns)
-                        : null;
-
-                    return (
-                      <div
-                        className="atlas-ui-subdivision-grid"
-                        style={{ '--atlas-ui-layout-columns': subdivisionGridColumns }}
-                        aria-label={`${subcategory.label} — subdivisions`}
-                      >
-                        {arrangedSubdivisions.map((subdivision) => {
-                          const subdivisionGeneralItems = Array.isArray(subdivision?.generalItems)
-                            ? subdivision.generalItems
-                            : [];
-                          const subdivisionDirectItems = Array.isArray(subdivision?.directItems)
-                            ? subdivision.directItems
-                            : [];
-                          const subdivisionContentItems = view === 'list'
-                            ? subdivisionDirectItems
-                            : [...subdivisionGeneralItems, ...subdivisionDirectItems].sort(compareByTitleAsc);
-
-                          const subdivisionSpan =
-                            explicitSubcategoryGridColumns > 0 || subdivision?.placement
-                              ? atlasPlacementSpan(subdivision?.placement, subdivisionGridColumns)
-                              : subdivisionGridColumns;
-                          const subdivisionRowSpan = atlasPlacementRowSpan(subdivision?.placement);
-                          const subdivisionGridHint = subdivisionPlacementHints?.get(subdivision) || null;
-                          const subdivisionUsesFullRow = subdivisionSpan >= subdivisionGridColumns;
-
-                          return (
-                            <section
-                              key={subdivision.key}
-                              className={`atlas-ui-subdivision-block atlas-ui-subdivision-block--grid-item ${
-                                subdivisionUsesFullRow
-                                  ? 'atlas-ui-subdivision-block--full-row'
-                                  : ''
-                              }`}
-                              style={{
-                                '--atlas-ui-placement-span': subdivisionSpan,
-                                ...(subdivisionRowSpan !== null
-                                  ? { '--atlas-ui-placement-row-span': subdivisionRowSpan }
-                                  : {}),
-                                ...(subdivisionGridHint
-                                  ? {
-                                      gridColumn: `${subdivisionGridHint.columnStart} / span ${subdivisionSpan}`,
-                                      gridRow: `${subdivisionGridHint.rowStart} / span ${subdivisionGridHint.rowSpan}`,
-                                    }
-                                  : {
-                                      gridColumn: `span ${subdivisionSpan}`,
-                                      ...(subdivisionRowSpan !== null
-                                        ? { gridRow: `span ${subdivisionRowSpan}` }
-                                        : {}),
-                                    }),
-                              }}
-                              data-span={subdivisionSpan}
-                              data-row-span={subdivisionRowSpan !== null ? subdivisionRowSpan : undefined}
-                              data-row-span-mode={subdivisionRowSpan === null ? 'auto' : 'explicit'}
-                              aria-label={`${subcategory.label} — ${subdivision.label}`}
-                            >
-                              <div className="atlas-ui-subdivision-heading-row">
-                                <h4 className="atlas-ui-subdivision-title">{subdivision.label}</h4>
-
-                                {view === 'list' && subdivisionGeneralItems.length > 0 && (
-                                  <div
-                                    className="atlas-ui-subdivision-general-pathology-list atlas-ui-subdivision-general-pathology-list--content"
-                                    aria-label="Fiche générale"
-                                  >
-                                    {subdivisionGeneralItems.map(renderGeneralPathologyLink)}
-                                  </div>
-                                )}
-                              </div>
-
-                              {subdivisionContentItems.length > 0 && (
-                                <div
-                                  className={`display-grid display-grid--panel display-grid--${view}`}
-                                >
-                                  {subdivisionContentItems.map(renderItem)}
-                                </div>
-                              )}
-                            </section>
-                          );
-                        })}
-                      </div>
-                    );
-                  })()}
-                </div>
-              </section>
-            );
-          }
-
-          // Mode historique : en desktop / vue Liste, la partie droite du cartouche
-          // de sous-catégorie reprend les subdivisions sous forme de rail vertical.
-          const subdivisionRows = [];
-          if (contentDirectItems.length > 0 && hasSubdivisions) {
-            subdivisionRows.push({
-              key: `${subcategory.key}::__direct__`,
-              label: '',
-              rowWeight: Math.max(1, Math.ceil(contentDirectItems.length / 3)),
-              isDirect: true,
-            });
-          }
-          for (const subdivision of subdivisions) {
-            const subdivisionGeneralItems = Array.isArray(subdivision?.generalItems)
-              ? subdivision.generalItems
-              : [];
-            const subdivisionDirectItems = Array.isArray(subdivision?.directItems)
-              ? subdivision.directItems
-              : [];
-
-            subdivisionRows.push({
-              key: subdivision.key,
-              label: subdivision.label,
-              generalItems: subdivisionGeneralItems,
-              rowWeight: Math.max(1, Math.ceil(subdivisionDirectItems.length / 3)),
-              isDirect: false,
-            });
-          }
-
-          const subdivisionTemplateRows = subdivisionRows.length
-            ? subdivisionRows.map((row) => `${row.rowWeight}fr`).join(' ')
-            : undefined;
-
-          return (
-            <section
-              key={subcategory.key}
-              className={`atlas-ui-subcategory-panel ${
-                hasSubdivisions ? 'atlas-ui-subcategory-panel--has-subdivisions' : ''
-              } ${showGeneralInHeading ? 'atlas-ui-subcategory-panel--has-general' : ''} ${
-                useCategoryGrid ? 'atlas-ui-subcategory-panel--grid-item' : ''
-              } ${subcategoryUsesFullRow ? 'atlas-ui-subcategory-panel--full-row' : ''}`}
-              style={panelStyle}
-              data-span={useCategoryGrid ? parentGridSpan : undefined}
-              data-row-span={useCategoryGrid && parentGridRowSpan !== null ? parentGridRowSpan : undefined}
-              data-row-span-mode={useCategoryGrid ? (parentGridRowSpan === null ? 'auto' : 'explicit') : undefined}
-              aria-label={subcategory.label}
-            >
-              <div
-                className="atlas-ui-subcategory-heading"
-                style={
-                  subdivisionTemplateRows
-                    ? { '--atlas-ui-subdivision-template-rows': subdivisionTemplateRows }
-                    : undefined
-                }
-              >
-                <div className="atlas-ui-subcategory-main">
-                  <h3 className="atlas-ui-subcategory-title">{subcategory.label}</h3>
-
-                  {showGeneralInHeading && (
-                    <div className="atlas-ui-general-pathology-list" aria-label="Fiche générale">
-                      {generalItems.map(renderGeneralPathologyLink)}
-                    </div>
-                  )}
-                </div>
-
-                {subdivisionRows.length > 0 && (
-                  <div className="atlas-ui-subcategory-subdivision-rail" aria-label="Subdivisions">
-                    {subdivisionRows.map((row) => {
-                      const hasSubdivisionGeneral = !row.isDirect && row.generalItems?.length > 0;
-
-                      return (
-                        <div
-                          key={row.key}
-                          className={`atlas-ui-subcategory-subdivision-segment ${
-                            row.isDirect ? 'atlas-ui-subcategory-subdivision-segment--direct' : ''
-                          } ${
-                            hasSubdivisionGeneral
-                              ? 'atlas-ui-subcategory-subdivision-segment--has-general'
-                              : ''
-                          }`}
-                          aria-hidden={row.isDirect ? 'true' : undefined}
-                        >
-                          {!row.isDirect && (
-                            <>
-                              <span className="atlas-ui-subcategory-subdivision-label">{row.label}</span>
-
-                              {view === 'list' && hasSubdivisionGeneral && (
-                                <div
-                                  className="atlas-ui-subdivision-general-pathology-list"
-                                  aria-label="Fiche générale"
-                                >
-                                  {row.generalItems.map(renderGeneralPathologyLink)}
-                                </div>
-                              )}
-                            </>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
-              <div className="atlas-ui-subcategory-content">
-                {contentDirectItems.length > 0 && (
-                  <div
-                    className={`display-grid display-grid--panel display-grid--${view}`}
-                  >
-                    {contentDirectItems.map(renderItem)}
-                  </div>
-                )}
-
-                {subdivisions.map((subdivision) => {
-                  const subdivisionGeneralItems = Array.isArray(subdivision?.generalItems)
-                    ? subdivision.generalItems
-                    : [];
-                  const subdivisionDirectItems = Array.isArray(subdivision?.directItems)
-                    ? subdivision.directItems
-                    : [];
-                  const subdivisionContentItems = view === 'list'
-                    ? subdivisionDirectItems
-                    : [...subdivisionGeneralItems, ...subdivisionDirectItems].sort(compareByTitleAsc);
-
-                  return (
-                    <section
-                      key={subdivision.key}
-                      className="atlas-ui-subdivision-block"
-                      aria-label={`${subcategory.label} — ${subdivision.label}`}
-                    >
-                      <h4 className="atlas-ui-subdivision-title">{subdivision.label}</h4>
-
-                      {view === 'list' && subdivisionGeneralItems.length > 0 && (
-                        <div
-                          className="atlas-ui-subdivision-general-pathology-list atlas-ui-subdivision-general-pathology-list--content"
-                          aria-label="Fiche générale"
-                        >
-                          {subdivisionGeneralItems.map(renderGeneralPathologyLink)}
-                        </div>
-                      )}
-
-                      {subdivisionContentItems.length > 0 && (
-                        <div
-                          className={`display-grid display-grid--panel display-grid--${view}`}
-                        >
-                          {subdivisionContentItems.map(renderItem)}
-                        </div>
-                      )}
-                    </section>
-                  );
-                })}
-              </div>
-            </section>
-          );
-        })}
-      </div>
-    );
-  };
-
   const isAtlasList = isAtlasHub && tab === ATLAS_KEY;
   const listForEmptyCheck = isAtlasSearch ? sortedItems : isAtlasList ? atlasVisibleItems : sortedItems;
   const effectiveLoading = loading || (isAtlasHub && !isAtlasSearch && atlasTaxonomyLoading);
   const effectiveError = error || (isAtlasHub && !isAtlasSearch ? atlasTaxonomyError : '');
-
-  // La nouvelle navigation ne comporte plus de séparateurs calculés en JS.
-  // Le hook est conservé pour compatibilité, mais désactivé sur ce rendu.
-  usePixelSnappedCategoryRules(false);
 
   return (
     <>
@@ -2678,6 +1440,7 @@ const nextItems = normalized.map((it) => ({ ...it, __entity: 'case' }));
                 ) : isAtlasList && atlasCategorySections ? (
                   <AtlasExplorer
                     sections={atlasCategorySections}
+                    themes={atlasTaxonomyIndex?.themes}
                     renderItem={renderItem}
                     renderGeneralLink={renderGeneralPathologyLink}
                   />

@@ -21,27 +21,41 @@
    La palette utilise un seul accent vert et des gris neutres.
    ============================================================================ */
 .atlas-explorer {
-  --ax-ink: #28332e;
-  --ax-muted: #6c7873;
-  --ax-accent: #216c46;
-  --ax-accent-strong: #175537;
-  --ax-tint: #edf5ef;
-  --ax-surface: #ffffff;
-  --ax-panel: #f9faf9;
-  --ax-line: #e3e8e5;
-  --ax-hover: #f3f7f4;
-  /* Espacements indépendants des deux zones.
-     24px de retrait global ancien -> 12px UNIQUEMENT dans le sommaire. */
-  --ax-sidebar-inset-start: 12px;
-  --ax-sidebar-inset-end: 12px;
+  /* Toutes les couleurs dérivent de la palette globale d'index.css.
+     Vert primaire pour les thèmes ; gris d'emphase pour les niveaux enfants. */
+  --ax-ink: var(--ifm-color-content);
+  --ax-muted: var(--ifm-color-emphasis-700);
+  --ax-accent: var(--ifm-color-primary);
+  --ax-accent-strong: var(--ifm-color-primary-darker);
+  --ax-surface: var(--ifm-background-surface-color);
+  --ax-panel: var(--ifm-color-emphasis-100);
+  --ax-line: var(--ifm-toc-border-color);
+  --ax-hover: color-mix(in srgb, var(--ax-surface) 85%, var(--ifm-color-emphasis-300));
+  --ax-tint: color-mix(in srgb, var(--ax-surface) 88%, var(--ax-accent));
+  --ax-theme-band: var(--ifm-color-primary-darkest);
+  --ax-theme-band-ink: var(--ifm-color-white);
+  --ax-toc-theme: color-mix(in srgb, var(--ax-surface) 76%, var(--ax-accent));
+  --ax-toc-theme-hover: color-mix(in srgb, var(--ax-surface) 70%, var(--ax-accent));
+  --ax-toc-theme-ink: var(--ifm-color-primary-darkest);
+  --ax-toc-category: var(--ifm-color-emphasis-100);
+  --ax-toc-category-hover: var(--ifm-color-emphasis-200);
+  --ax-catalogue-body: color-mix(in srgb, var(--ax-surface) 55%, var(--ifm-color-emphasis-100));
+  --ax-category-heading: var(--ifm-color-emphasis-100);
+  --ax-category-heading-hover: var(--ifm-color-emphasis-200);
+  --ax-general-border: color-mix(in srgb, var(--ax-surface) 65%, var(--ax-accent));
+  /* Dimensions et couleurs de CaseDetail, isolées du catalogue. */
+  --ax-side-open-w: 300px;
+  --ax-side-collapsed-w: 56px;
+  --ax-side-w: var(--ax-side-open-w);
   --ax-content-inset-start: clamp(22px, 2.3vw, 42px);
   --ax-content-inset-end: clamp(24px, 2.5vw, 44px);
   /* Valeur de repli ; une mesure de la navbar réelle remplace cette valeur
      dès le montage du composant (sans glissement au premier scroll). */
-  --ax-header-offset: 94px;
+  --ax-header-offset: var(--ifm-navbar-height, 94px);
   position: relative;
   display: grid;
-  grid-template-columns: minmax(245px, 292px) minmax(0, 1fr);
+  grid-template-columns: var(--ax-side-w) minmax(0, 1fr);
+  transition: grid-template-columns 260ms ease;
   align-items: start;
   /* La grille commence maintenant au bord réel du viewport :
      pas de compensation de marge/padding héritée de `.container`. */
@@ -70,378 +84,351 @@
   white-space: nowrap;
 }
 
-/* Sommaire sur toute la hauteur du viewport, sous la navigation générale.
-   Une hauteur explicite (et non max-height) prolonge sa bordure jusqu'en bas,
-   même lorsque la liste contient peu de rubriques. */
+/* ====================================================================
+   Sidebar Atlas — adaptation ciblée de CaseDetail.css.
+   Même système Infima/Docusaurus, sans dépendance au CSS de la fiche.
+   La largeur du panneau et la piste de grille partagent une variable.
+   ==================================================================== */
 .atlas-explorer-sidebar {
   position: sticky;
   top: var(--ax-header-offset);
   align-self: start;
+  width: var(--ax-side-w);
   min-width: 0;
   height: calc(100vh - var(--ax-header-offset));
   height: calc(100dvh - var(--ax-header-offset));
-  max-height: none;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: #c7d1cb transparent;
-  /* Le retrait gauche est propre au sommaire : ne change PAS le chevron. */
-  padding: 20px var(--ax-sidebar-inset-end) 0 var(--ax-sidebar-inset-start);
-  border-right: 1px solid var(--ax-line);
+  border-right: 1px solid var(--ifm-toc-border-color, var(--ax-line));
+  background: var(--ifm-background-color, var(--ax-surface));
+  color: var(--ifm-menu-color, var(--ax-ink));
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  transition: width 260ms ease;
+  font-weight: 600;
 }
-/* Bureau : ancrage immédiat, indépendant du défilement du contenu central.
-   La colonne de droite garde sa deuxième piste dans la grille, même quand
-   le sommaire sort du flux pour suivre le viewport. */
 .atlas-explorer--sidebar-fixed .atlas-explorer-sidebar {
   position: fixed;
   top: var(--ax-header-offset);
   bottom: 0;
   left: var(--ax-sidebar-left);
-  width: var(--ax-sidebar-width);
-  /* Hauteur explicite indispensable : la longue liste empêcherait sinon
-     le panneau fixed de se limiter à la hauteur du viewport. */
-  height: calc(100vh - var(--ax-header-offset));
-  height: calc(100dvh - var(--ax-header-offset));
+}
+.atlas-explorer--sidebar-fixed .atlas-explorer-main { grid-column: 2; }
+.atlas-explorer-sidebar-inner {
+  width: var(--ax-side-open-w);
+  height: 100%;
+  display: flex;
+  flex-direction: column;
   min-height: 0;
-  max-height: none;
 }
-.atlas-explorer--sidebar-fixed .atlas-explorer-main {
-  grid-column: 2;
+.atlas-explorer-sidebar-header {
+  flex: 0 0 auto;
+  /* Accueil fixe, hors de la liste défilante ; mêmes retraits que les thèmes. */
+  padding: 8px 14px 8px 8px;
+  border-bottom: 1px solid var(--ifm-toc-border-color, var(--ax-line));
+  background: var(--ifm-background-color, var(--ax-surface));
 }
-.atlas-explorer-sidebar-header { padding: 0 10px 15px 4px; }
-.atlas-explorer-sidebar-title {
-  color: var(--ax-accent-strong);
-  font-size: 1.55rem;
-  font-weight: 740;
-  letter-spacing: -.025em;
-  line-height: 1.2;
+.atlas-explorer-nav {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0;
+  padding: 8px 6px 14px 8px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+  touch-action: pan-y;
+  line-height: 1.25;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(0, 0, 0, .35) transparent;
 }
-.atlas-explorer-sidebar-subtitle {
-  margin-top: 3px;
-  color: var(--ax-muted);
-  font-size: .83rem;
-}
-/* Le bouton « Toutes les catégories » remplace le filtre du sommaire.
-   Il restaure le défilement intégral après consultation d'une rubrique. */
+.atlas-explorer-nav::-webkit-scrollbar { width: 8px; }
+.atlas-explorer-nav::-webkit-scrollbar-track { background: transparent; }
+.atlas-explorer-nav::-webkit-scrollbar-thumb { background-color: rgba(0, 0, 0, .35); border-radius: 999px; border: 2px solid transparent; background-clip: content-box; }
+.atlas-explorer-nav::-webkit-scrollbar-thumb:hover { background-color: rgba(0, 0, 0, .5); }
+[data-theme="dark"] .atlas-explorer-nav { scrollbar-color: rgba(255, 255, 255, .35) transparent; }
+[data-theme="dark"] .atlas-explorer-nav::-webkit-scrollbar-thumb { background-color: rgba(255, 255, 255, .35); }
+[data-theme="dark"] .atlas-explorer-nav::-webkit-scrollbar-thumb:hover { background-color: rgba(255, 255, 255, .55); }
+/* Les titres et les chevrons sont deux commandes indépendantes. */
+.atlas-explorer-nav-node { min-width: 0; }
+.atlas-explorer-nav-node--theme { padding: 4px 0 7px; border-bottom: 1px solid var(--ifm-toc-border-color, var(--ax-line)); }
+.atlas-explorer-nav-node--theme:last-child { border-bottom: 0; }
+.atlas-explorer-nav-line { display: grid; grid-template-columns: minmax(0, 1fr); align-items: stretch; min-width: 0; border-radius: .25rem; }
+.atlas-explorer-nav-line.has-kids { grid-template-columns: minmax(0, 1fr) 2.5rem; }
+.atlas-explorer-nav-choice,
 .atlas-explorer-all-categories {
   display: block;
+  appearance: none;
   width: 100%;
-  padding: 9px 11px;
-  margin: 0 0 7px;
-  border: 0;
-  border-radius: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: var(--ifm-menu-link-padding-vertical, .375rem) var(--ifm-menu-link-padding-horizontal, .75rem);
+  border: 1px solid transparent;
+  border-radius: .25rem;
+  box-shadow: none;
   background: transparent;
-  color: var(--ax-muted);
+  color: var(--ifm-menu-color, var(--ax-ink));
   font: inherit;
-  font-size: .86rem;
-  font-weight: 580;
+  line-height: 1.25;
   text-align: left;
+  text-decoration: none;
   cursor: pointer;
+  transition: background-color 120ms ease;
 }
-.atlas-explorer-all-categories:hover { background: var(--ax-hover); }
-.atlas-explorer-all-categories.is-active {
-  background: var(--ax-tint);
-  color: var(--ax-accent-strong);
-  font-weight: 690;
-}
-/* Réserve un peu de blanc après la dernière rubrique, y compris lorsque
-   le sommaire est totalement défilé. Ne modifie pas la hauteur du panneau. */
-.atlas-explorer-nav { padding: 0 3px 28px; }
-.atlas-explorer-nav-category { border-bottom: 1px solid var(--ax-line); padding: 5px 0; }
-.atlas-explorer-nav-category:last-child { border-bottom: none; }
-.atlas-explorer-nav-line { display: flex; align-items: flex-start; min-width: 0; border-radius: 8px; }
-.atlas-explorer-nav-line:hover, .atlas-explorer-nav-leaf:hover { background: var(--ax-hover); }
-.atlas-explorer-nav-line.is-active, .atlas-explorer-nav-leaf.is-active {
-  color: var(--ax-accent-strong);
-  background: var(--ax-tint);
-}
-.atlas-explorer-nav-choice,
-.atlas-explorer-nav-leaf,
+.atlas-explorer-nav-text { display: block; white-space: normal; overflow-wrap: anywhere; line-height: 1.25; }
+/* Seules les tailles/épaisseurs et la séparation des thèmes diffèrent
+   de CaseDetail : elles matérialisent les deux niveaux de navigation. */
+.atlas-explorer-all-categories { font-size: .94rem; font-weight: 600; }
+.atlas-explorer-nav-line--theme .atlas-explorer-nav-choice { font-size: .96rem; font-weight: 600; }
+.atlas-explorer-nav-line--category .atlas-explorer-nav-choice { font-size: .90rem; font-weight: 600; }
+.atlas-explorer-nav-line:hover,
+.atlas-explorer-all-categories:hover { background-color: var(--ifm-menu-color-background-hover, var(--ax-hover)); }
+.atlas-explorer-nav-line.is-active,
+.atlas-explorer-all-categories.is-active { background-color: var(--ifm-menu-color-background-active, var(--ax-tint)); }
+.atlas-explorer-nav-line.is-active > .atlas-explorer-nav-choice,
+.atlas-explorer-nav-line.has-active-child > .atlas-explorer-nav-choice,
+.atlas-explorer-all-categories.is-active { color: var(--ifm-menu-color-active, var(--ax-accent-strong)); }
+.atlas-explorer-nav-line > .atlas-explorer-nav-choice:hover { background: transparent; }
 .atlas-explorer-expander {
   appearance: none;
-  font-family: inherit;
-  color: inherit;
-  background: transparent;
-  border: 0;
+  width: 100%; height: 100%; min-height: 2.25rem;
+  margin: 0; padding: 0; border: 0; border-radius: .25rem;
+  background: transparent; box-shadow: none;
+  display: grid; place-items: center;
   cursor: pointer;
+  transition: background-color 120ms ease;
 }
-.atlas-explorer-nav-choice {
-  display: block;
-  min-width: 0;
-  flex: 1;
-  padding: 8px 6px 8px 3px;
-  text-align: left;
-  font-size: .87rem;
-  font-weight: 620;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
+.atlas-explorer-expander:hover { background-color: color-mix(in srgb, var(--ifm-menu-color-background-hover, var(--ax-hover)) 85%, transparent); }
+.atlas-explorer-expander::before {
+  content: ""; display: block; width: 1.25rem; height: 1.25rem;
+  background: var(--ifm-menu-link-sublist-icon, url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='%237a7a7a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' d='m6 15 6-6 6 6'/%3E%3C/svg%3E")) 50% / 2rem 2rem no-repeat;
+  filter: var(--ifm-menu-link-sublist-icon-filter, none);
+  transform: rotate(90deg);
+  transition: transform var(--ifm-transition-fast, 120ms) linear;
 }
-.atlas-explorer-nav-line--subcategory .atlas-explorer-nav-choice {
-  padding-top: 6px;
-  padding-bottom: 6px;
-  font-size: .83rem;
-  font-weight: 490;
+.atlas-explorer-expander[aria-expanded="true"]::before { transform: rotate(180deg); }
+.atlas-explorer-nav-sublist { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows 180ms ease, opacity 160ms ease; }
+.atlas-explorer-nav-sublist.is-open { grid-template-rows: 1fr; opacity: 1; }
+.atlas-explorer-nav-sublist:not(.is-open) { visibility: hidden; }
+.atlas-explorer-nav-sublist-inner { min-height: 0; overflow: hidden; }
+.atlas-explorer-nav-children { padding: 2px 0 2px var(--ifm-menu-link-padding-horizontal, .75rem); display: flex; flex-direction: column; gap: 4px; }
+/* Le chevron du sommaire central reste celui de la version Focus. */
+.atlas-explorer-contents-theme svg {
+  width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.65;
 }
-.atlas-explorer-nav-line.is-active .atlas-explorer-nav-choice,
-.atlas-explorer-nav-leaf.is-active { font-weight: 680; }
-.atlas-explorer-expander,
-.atlas-explorer-expander-placeholder {
-  display: grid;
-  place-items: center;
-  flex: 0 0 26px;
-  width: 26px;
-  height: 34px;
+.atlas-explorer-sidebar-toggle {
+  flex: 0 0 auto; width: 100%; height: 48px; margin: 0; padding: 0;
+  border: 0; border-top: 1px solid var(--ifm-toc-border-color, var(--ax-line)); border-radius: 0;
+  background: var(--docusaurus-collapse-button-bg, var(--ax-panel)); box-shadow: none;
+  display: flex; align-items: center; justify-content: center;
+  cursor: pointer; transition: background-color 120ms ease; color: var(--ifm-color-content, var(--ax-ink));
 }
-.atlas-explorer-expander svg {
-  width: 11px;
-  height: 11px;
-  fill: none;
-  stroke: currentColor;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-width: 1.65;
-  transition: transform 120ms ease;
+.atlas-explorer-sidebar-toggle:hover { background-color: var(--docusaurus-collapse-button-bg-hover, var(--ax-hover)); }
+.atlas-explorer-sidebar-toggle svg { width: 22px; height: 22px; display: block; }
+.atlas-explorer-sidebar-toggle svg, .atlas-explorer-sidebar-toggle svg * { fill: rgb(122, 122, 122); }
+.atlas-explorer button:focus-visible, .atlas-explorer a:focus-visible { outline: 2px solid var(--ax-accent); outline-offset: 2px; }
+.atlas-explorer-sidebar button:focus-visible { outline: 2px solid var(--ifm-color-primary, var(--ax-accent)); outline-offset: -2px; }
+@media (min-width: 741px) {
+  .atlas-explorer--sidebar-collapsed { --ax-side-w: var(--ax-side-collapsed-w); }
+  .atlas-explorer--sidebar-collapsed .atlas-explorer-sidebar-header,
+  .atlas-explorer--sidebar-collapsed .atlas-explorer-nav { opacity: 0; visibility: hidden; pointer-events: none; }
+  .atlas-explorer--sidebar-collapsed .atlas-explorer-sidebar-toggle { position: absolute; inset: 0; width: auto; height: auto; z-index: 2; border: 0; background: transparent; }
+  .atlas-explorer--sidebar-collapsed .atlas-explorer-sidebar-toggle:hover { background-color: var(--docusaurus-collapse-button-bg-hover, var(--ax-hover)); }
 }
-.atlas-explorer-expander.is-open svg { transform: rotate(90deg); }
-.atlas-explorer-nav-children { padding: 1px 0 4px 12px; }
-.atlas-explorer-nav-children--subdivisions { padding: 0 0 5px 26px; }
-.atlas-explorer-nav-leaf {
-  display: block;
-  width: 100%;
-  padding: 6px 9px;
-  border-radius: 7px;
-  text-align: left;
-  font-size: .8rem;
-  line-height: 1.35;
-  color: var(--ax-muted);
+@media (prefers-reduced-motion: reduce) {
+  .atlas-explorer, .atlas-explorer-sidebar, .atlas-explorer-nav-sublist, .atlas-explorer-expander::before { transition: none; }
 }
-.atlas-explorer button:focus-visible,
-.atlas-explorer a:focus-visible { outline: 2px solid var(--ax-accent); outline-offset: 2px; }
 
-/* Zone centrale : toutes les catégories défilent à l'arrivée ; en mode
-   focalisé, une catégorie / sous-catégorie / subdivision est isolée. */
-/* Un espace sous le dernier groupe de maladies, dans la zone principale
-   (et non seulement sous le dernier élément du sommaire). */
+/* Contenu central : marges indépendantes en mode ouvert. En mode replié,
+   centrage dans l'espace disponible à droite du rail, sans étirement excessif. */
 .atlas-explorer-main {
   min-width: 0;
-  scroll-margin-top: calc(var(--ax-header-offset) + 10px);
-  /* Indépendant de la colonne de navigation et de son retrait de 12px. */
   padding: 24px var(--ax-content-inset-end) 48px var(--ax-content-inset-start);
 }
-.atlas-explorer-category { min-width: 0; scroll-margin-top: 95px; }
-.atlas-explorer-category + .atlas-explorer-category { margin-top: clamp(36px, 4vw, 60px); }
-.atlas-explorer-category:has(> .atlas-explorer-panels:empty) > .atlas-explorer-title-row { margin-bottom: 12px; }
-.atlas-explorer-title-row { margin-bottom: 25px; border-bottom: 1px solid var(--ax-line); padding-bottom: 16px; }
-.atlas-explorer-title-row :is(h1, h2) {
-  margin: 0;
-  color: var(--ax-ink);
-  font-size: clamp(1.5rem, 1.85vw, 2.05rem);
-  font-weight: 720;
-  letter-spacing: -.025em;
-  line-height: 1.23;
+@media (min-width: 741px) {
+  .atlas-explorer--sidebar-collapsed .atlas-explorer-main {
+    width: 100%;
+    max-width: 1600px;
+    margin-inline: auto;
+    padding-inline: clamp(24px, 8vw, 144px);
+  }
 }
-.atlas-explorer-panels {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: start;
-  gap: 19px;
-}
-.atlas-explorer-panels--focused { grid-template-columns: minmax(0, 1fr); }
-.atlas-explorer-panel {
-  min-width: 0;
-  background: var(--ax-surface);
-  border: 1px solid var(--ax-line);
-  border-radius: 12px;
-  overflow: hidden;
-  box-shadow: 0 1px 2px #152b1e08;
-}
-.atlas-explorer-panel-heading {
-  min-height: 46px;
-  padding: 13px 17px;
-  background: var(--ax-panel);
-  border-bottom: 1px solid var(--ax-line);
-}
-.atlas-explorer-panel-heading :is(h2, h3) {
-  margin: 0;
-  color: var(--ax-ink);
-  font-size: 1.045rem;
-  font-weight: 710;
-  letter-spacing: -.01em;
-  line-height: 1.28;
-}
-.atlas-explorer-panel-body { display: flex; flex-direction: column; gap: 19px; padding: 15px 16px 17px; }
-.atlas-explorer-subdivision { min-width: 0; }
-.atlas-explorer-subdivision + .atlas-explorer-subdivision {
-  padding-top: 16px;
-  border-top: 1px solid var(--ax-line);
-}
-.atlas-explorer-subdivision :is(h3, h4) {
-  margin: 0 0 11px;
-  color: var(--ax-accent-strong);
-  font-size: .955rem;
-  font-weight: 690;
-  letter-spacing: -.005em;
-  line-height: 1.35;
-}
-.atlas-explorer-pathologies {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-  min-width: 0;
-}
-.atlas-explorer-category > .atlas-explorer-pathologies { margin-bottom: 19px; }
-.atlas-explorer-pathology { position: relative; min-width: 0; }
+.atlas-explorer-main, .atlas-explorer-theme, .atlas-explorer-category,
+.atlas-explorer-panel, .atlas-explorer-subdivision { scroll-margin-top: calc(var(--ax-header-offset) + 18px); }
 
-/* Fiches : ligne dense et miniatures proportionnées, sans flèche ni badge bavard. */
-.atlas-explorer .atlas-explorer-pathology .display-card,
-.atlas-explorer .atlas-explorer-pathology .display-card--list {
-  display: flex !important;
-  align-items: center !important;
-  flex-direction: row !important;
-  width: 100% !important;
-  min-width: 0 !important;
-  min-height: 56px !important;
-  height: 100% !important;
-  margin: 0 !important;
-  padding: 0 !important;
-  gap: 0 !important;
-  overflow: hidden;
-  background: var(--ax-surface) !important;
-  border: 1px solid var(--ax-line) !important;
-  border-radius: 8px !important;
-  box-shadow: none !important;
-  color: var(--ax-ink) !important;
-  text-decoration: none !important;
-  transition: background-color 140ms ease, border-color 140ms ease !important;
+/* Sommaire éditorial : un seul fond, groupes sans encadrés. */
+.atlas-explorer-contents {
+  background: var(--ifm-background-color, Canvas); border: 1px solid var(--ifm-toc-border-color, currentColor);
+  border-radius: 12px; padding: clamp(16px, 2vw, 25px); margin: 0 0 30px;
 }
-.atlas-explorer .atlas-explorer-pathology .display-card:hover {
-  background: var(--ax-hover) !important;
-  border-color: #b3cdbb !important;
-  transform: none !important;
+.atlas-explorer-contents-header { margin-bottom: 16px; }
+.atlas-explorer-contents-header h2 { margin: 0 0 4px; color: var(--ifm-color-content, inherit); font-size: 1.28rem; font-weight: 740; letter-spacing: -.025em; }
+.atlas-explorer-contents-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px 24px; align-items: start; }
+.atlas-explorer-contents-group { min-width: 0; }
+.atlas-explorer .atlas-explorer-contents a {
+  appearance: none; margin: 0; border: 0; box-shadow: none; font-family: inherit;
+  text-align: left; cursor: pointer; text-decoration: none !important;
+  transition: background-color 140ms ease;
 }
-.atlas-explorer .atlas-explorer-pathology .display-card-thumb {
-  display: block !important;
-  position: static !important;
-  flex: 0 0 74px !important;
-  width: 74px !important;
-  min-width: 74px !important;
-  max-width: 74px !important;
-  min-height: 56px !important;
-  height: 100% !important;
-  aspect-ratio: auto !important;
-  padding: 0 !important;
-  margin: 0 !important;
-  border: 0 !important;
-  border-radius: 0 !important;
-  box-shadow: none !important;
-  background: #f1f3f1 !important;
-  overflow: hidden;
+.atlas-explorer .atlas-explorer-contents a:hover,
+.atlas-explorer .atlas-explorer-contents a:focus-visible { text-decoration: none !important; }
+.atlas-explorer-contents-theme {
+  display: flex; align-items: flex-start; gap: 8px; width: 100%; padding: var(--ifm-menu-link-padding-vertical, .375rem) var(--ifm-menu-link-padding-horizontal, .75rem);
+  border-radius: .25rem; background: var(--ax-toc-theme); color: var(--ax-toc-theme-ink);
+  font-size: .96rem; font-weight: 600; line-height: 1.25;
 }
-.atlas-explorer .atlas-explorer-pathology .display-card-thumb-img {
-  display: block;
-  width: 100% !important;
-  height: 100% !important;
-  min-height: 56px !important;
-  object-fit: cover !important;
-  border: 0 !important;
-  border-radius: 0 !important;
+.atlas-explorer-contents-theme > span:nth-last-child(2) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.atlas-explorer-contents-theme svg { flex: 0 0 12px; margin-top: 3px; opacity: .7; }
+.atlas-explorer .atlas-explorer-contents-theme:hover,
+.atlas-explorer .atlas-explorer-contents-theme:focus-visible { background: var(--ax-toc-theme-hover); color: var(--ax-toc-theme-ink); }
+.atlas-explorer-theme-number { flex: 0 0 auto; font-size: .78rem; font-weight: 650; color: var(--ax-muted); font-variant-numeric: tabular-nums; letter-spacing: .02em; }
+.atlas-explorer-contents-theme .atlas-explorer-theme-number { color: inherit; padding-top: 2px; }
+.atlas-explorer-contents-list { list-style: none; padding: 3px 0 0 12px; margin: 0; }
+.atlas-explorer-contents--flat .atlas-explorer-contents-group { grid-column: 1 / -1; }
+.atlas-explorer-contents--flat .atlas-explorer-contents-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 4px 12px; padding: 0; }
+.atlas-explorer-contents-list li { margin: 0; padding: 0; }
+.atlas-explorer-contents-list li + li { margin-top: 2px; }
+.atlas-explorer-contents-list a { display: block; width: 100%; border-radius: .25rem; background: var(--ax-toc-category); color: var(--ifm-menu-color); font-size: .90rem; font-weight: 500; line-height: 1.25; padding: var(--ifm-menu-link-padding-vertical, .375rem) var(--ifm-menu-link-padding-horizontal, .75rem); overflow-wrap: anywhere; }
+.atlas-explorer .atlas-explorer-contents-list a:hover,
+.atlas-explorer .atlas-explorer-contents-list a:focus-visible { background: var(--ax-toc-category-hover); color: var(--ifm-menu-color); }
+.atlas-explorer-focus-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 9px 16px; margin: 0 0 20px; font-size: .82rem; color: var(--ax-muted); }
+.atlas-explorer-focus-bar a { border: 1px solid var(--ax-line); border-radius: 6px; background: var(--ax-panel); color: var(--ax-accent-strong); padding: 7px 10px; font: inherit; font-weight: 650; cursor: pointer; }
+.atlas-explorer-focus-bar a:hover { background: var(--ax-tint); }
+
+/* Catalogue : thème = bandeau plein, catégorie = ligne d'accordéon,
+   sous-catégorie = panneau. Aucun placement dépendant de la taxonomie. */
+.atlas-explorer-theme { min-width: 0; }
+.atlas-explorer-theme + .atlas-explorer-theme { margin-top: 26px; }
+.atlas-explorer-theme-heading { display: flex; align-items: center; gap: 13px; padding: 13px 17px; margin: 0; background: var(--ax-theme-band); color: var(--ax-theme-band-ink); border-radius: 9px 9px 0 0; }
+.atlas-explorer-theme-heading .atlas-explorer-theme-number { font-size: .8rem; color: inherit; opacity: .8; }
+.atlas-explorer-theme-heading :is(h1,h2) { flex: 1; min-width: 0; margin: 0; font-size: clamp(1.14rem, 1.55vw, 1.46rem); color: inherit; font-weight: 710; letter-spacing: -.018em; line-height: 1.3; overflow-wrap: anywhere; }
+.atlas-explorer-category-grid { min-width: 0; background: var(--ax-surface); border: 1px solid var(--ax-line); border-radius: 9px; }
+.atlas-explorer-theme-heading + .atlas-explorer-category-grid { border-top: 0; border-radius: 0 0 9px 9px; }
+.atlas-explorer-category { min-width: 0; }
+.atlas-explorer-category + .atlas-explorer-category { border-top: 1px solid var(--ax-line); }
+.atlas-explorer-title-row { padding: 0 14px 0 4px; min-height: 48px; margin: 0; background: var(--ax-category-heading); }
+.atlas-explorer-title-row :is(h1,h2,h3) { margin: 0; color: var(--ax-ink); font-size: 1.02rem; font-weight: 680; letter-spacing: -.012em; line-height: 1.35; overflow-wrap: anywhere; }
+/* Le chevron déplie sur place ; le titre ouvre la rubrique en focus. */
+.atlas-explorer-category-expander, .atlas-explorer-category-focus {
+  appearance: none; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer;
+  text-decoration: none !important; border-radius: 6px;
 }
-.atlas-explorer .atlas-explorer-pathology .display-card-thumb--empty {
-  background: #f0f3f0 !important;
-  opacity: .75;
+.atlas-explorer-category-expander { display: grid; place-items: center; flex: 0 0 30px; width: 30px; height: 34px; padding: 0; }
+.atlas-explorer-category-expander svg { width: 13px; height: 13px; fill: none; stroke: var(--ax-accent); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; transition: transform 120ms ease; }
+.atlas-explorer-category-expander[aria-expanded="true"] svg { transform: rotate(90deg); }
+.atlas-explorer-category-focus { display: block; width: 100%; padding: 12px 9px 12px 0; text-align: left; overflow-wrap: anywhere; }
+.atlas-explorer-category-expander:hover, .atlas-explorer-category-focus:hover { background: var(--ax-hover); text-decoration: none !important; }
+.atlas-explorer-category:not(.is-open) > .atlas-explorer-title-row:hover { background: var(--ax-category-heading-hover); }
+.atlas-explorer-category.is-open > .atlas-explorer-title-row { background: var(--ax-tint); border-bottom: 1px solid var(--ax-line); color: var(--ax-accent-strong); }
+.atlas-explorer-category.is-open > .atlas-explorer-title-row :is(h1,h2,h3) { color: var(--ax-accent-strong); }
+.atlas-explorer-category-label { display: block; padding: 12px 9px 12px 32px; }
+.atlas-explorer-category-body { display: flex; flex-direction: column; gap: 14px; min-width: 0; padding: 14px; background: var(--ax-catalogue-body); }
+.atlas-explorer-category-body[hidden], .atlas-explorer-category-body:empty { display: none; }
+/* Disposition de repli en grille ; les positions mesurées n'utilisent ni
+   rowspan ni métadonnées de présentation. */
+.atlas-explorer-panels {
+  --ax-panel-columns: 2;
+  --ax-panel-gap: 14px;
+  position: relative; display: grid; grid-template-columns: repeat(var(--ax-panel-columns), minmax(0, 1fr));
+  gap: var(--ax-panel-gap); align-items: start; min-width: 0;
 }
-.atlas-explorer .atlas-explorer-pathology .display-card-body {
-  display: flex !important;
-  flex: 1 1 auto !important;
-  align-items: center !important;
-  min-width: 0 !important;
-  padding: 8px 11px !important;
-  margin: 0 !important;
-  background: transparent !important;
+.atlas-explorer-panels.is-packed { display: block; height: var(--ax-packed-height, auto); }
+.atlas-explorer-panel { display: block; width: 100%; min-width: 0; margin: 0; border: 1px solid var(--ax-line); border-radius: 8px; background: var(--ax-surface); overflow: hidden; }
+.atlas-explorer-panels.is-packed > .atlas-explorer-panel {
+  position: absolute; width: calc((100% - var(--ax-panel-gap)) / 2);
+  top: var(--ax-panel-top, 0px); left: var(--ax-panel-left, 0px);
 }
-.atlas-explorer .atlas-explorer-pathology .display-card-title {
-  margin: 0 !important;
-  padding: 0 !important;
-  color: var(--ax-ink) !important;
-  font-size: .84rem !important;
-  font-weight: 530 !important;
-  line-height: 1.33 !important;
-  letter-spacing: 0 !important;
-  text-align: left !important;
-  overflow-wrap: break-word;
+.atlas-explorer-panel-heading { margin: 0; padding: 10px 12px; background: var(--ax-panel); border-bottom: 1px solid var(--ax-line); }
+.atlas-explorer-panel-heading :is(h2,h3,h4) { margin: 0; color: var(--ax-ink); font-size: .92rem; font-weight: 650; letter-spacing: 0; line-height: 1.35; overflow-wrap: anywhere; }
+.atlas-explorer-panel-body { display: flex; flex-direction: column; gap: 13px; min-width: 0; padding: 11px; }
+.atlas-explorer-panel-body:empty { display: none; }
+.atlas-explorer-panel:has(> .atlas-explorer-panel-body:empty) > .atlas-explorer-panel-heading { border-bottom: 0; }
+.atlas-explorer-subdivision { min-width: 0; }
+.atlas-explorer-subdivision + .atlas-explorer-subdivision { padding-top: 10px; border-top: 1px solid var(--ax-line); }
+.atlas-explorer-subdivision :is(h2,h3,h4,h5) { margin: 0; color: var(--ax-accent-strong); font-size: .83rem; font-weight: 620; line-height: 1.35; }
+.atlas-explorer-pathologies { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; min-width: 0; }
+.atlas-explorer-pathology { position: relative; min-width: 0; display: flex; }
+.atlas-explorer-category-body > .atlas-explorer-pathologies,
+.atlas-explorer-category-body > .atlas-explorer-subdivision > .atlas-explorer-pathologies { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.atlas-explorer-category--focused > .atlas-explorer-title-row :is(h1,h2,h3) { font-size: clamp(1.2rem, 1.55vw, 1.5rem); }
+.atlas-explorer-category--focused .atlas-explorer-category-label { padding-left: 10px; }
+/* Cartes propres au catalogue Atlas : aucun héritage de DisplayShared.css. */
+.atlas-explorer .atlas-explorer-pathology > .atlas-catalogue-card {
+  display: grid; grid-template-columns: 74px minmax(0, 1fr); align-items: stretch;
+  width: 100%; min-width: 0; min-height: 56px; height: auto; margin: 0; padding: 0;
+  overflow: hidden; border: 1px solid var(--ax-line); border-radius: 8px;
+  background: var(--ax-surface); color: var(--ax-ink); text-decoration: none !important;
+  box-shadow: none; transition: background-color 140ms ease, border-color 140ms ease;
+}
+.atlas-explorer .atlas-explorer-pathology > a.atlas-catalogue-card:hover {
+  background: var(--ax-hover); border-color: var(--ax-accent); text-decoration: none !important;
+}
+.atlas-explorer .atlas-catalogue-card-thumb {
+  display: grid; place-items: center; position: relative; min-width: 0; min-height: 54px;
+  margin: 0; padding: 0; background: var(--ax-panel); overflow: hidden;
+}
+.atlas-explorer .atlas-catalogue-card-thumb-img {
+  display: block; position: absolute; inset: 0; width: 100%; height: 100%;
+  object-fit: cover; margin: 0; padding: 0; border: 0; border-radius: 0;
+}
+.atlas-explorer .atlas-catalogue-card-thumb > svg { width: 58%; max-height: 44px; color: var(--ax-muted); }
+.atlas-explorer .atlas-catalogue-card-body {
+  display: flex; flex-direction: column; justify-content: center; align-items: stretch;
+  min-width: 0; min-height: 0; margin: 0; padding: 6px 10px; text-align: left;
+}
+.atlas-explorer .atlas-catalogue-card-title {
+  display: block; width: 100%; min-width: 0; margin: 0; padding: 0;
+  color: inherit; font: inherit; font-size: .84rem; font-weight: 530; line-height: 1.33;
+  text-align: left; white-space: normal; word-break: normal; overflow-wrap: break-word;
+  hyphens: manual; overflow: visible;
 }
 .atlas-explorer-mobile-toggle { display: none; }
 
-/* Thème sombre : pas de couleur supplémentaire, simplement la même hiérarchie. */
+/* En mode sombre, les mêmes couleurs globales changent automatiquement.
+   Le bandeau foncé garantit le contraste du texte blanc avec le vert turquoise. */
 [data-theme="dark"] .atlas-explorer {
-  --ax-ink: #e2eae5;
-  --ax-muted: #a2aea8;
-  --ax-accent: #8bc8a3;
-  --ax-accent-strong: #a0d7b5;
-  --ax-tint: #20382b;
-  --ax-surface: #1b201e;
-  --ax-panel: #202722;
-  --ax-line: #343d37;
-  --ax-hover: #27372c;
+  --ax-accent-strong: var(--ifm-color-primary-light);
+  --ax-toc-theme-ink: var(--ifm-color-primary-lightest);
+  --ax-theme-band: color-mix(in srgb, var(--ifm-color-primary-darkest) 64%, var(--ifm-background-color));
+  --ax-toc-theme: color-mix(in srgb, var(--ax-surface) 76%, var(--ax-accent));
 }
-[data-theme="dark"] .atlas-explorer .atlas-explorer-pathology .display-card:hover { border-color: #4a7659 !important; }
-[data-theme="dark"] .atlas-explorer .atlas-explorer-pathology .display-card-thumb--empty { background: #2b322e !important; }
 
-@media (max-width: 1180px) {
-  .atlas-explorer { grid-template-columns: minmax(220px, 260px) minmax(0, 1fr); }
-  .atlas-explorer-panels { grid-template-columns: 1fr; }
-  .atlas-explorer-panel-body { gap: 16px; }
+@media (max-width: 1280px) {
+  .atlas-explorer-contents-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 1100px) {
+  .atlas-explorer-panels { --ax-panel-columns: 1; }
+  .atlas-explorer-panels.is-packed { display: grid; height: auto; }
+  .atlas-explorer-panels.is-packed > .atlas-explorer-panel { position: static; width: 100%; }
+  .atlas-explorer-category-body > .atlas-explorer-pathologies,
+  .atlas-explorer-category-body > .atlas-explorer-subdivision > .atlas-explorer-pathologies { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 740px) {
-  .atlas-explorer {
-    display: flex;
-    flex-direction: column;
-    /* Mobile : 14px à droite et à gauche, sans décalage transform. */
-    width: calc(100% - 28px);
-    gap: 12px;
-    min-height: 0;
-    margin: 0 14px;
-  }
-  .atlas-explorer-mobile-toggle {
-    display: block;
-    padding: 10px 13px;
-    border: 1px solid var(--ax-line);
-    border-radius: 8px;
-    background: var(--ax-panel);
-    color: var(--ax-accent-strong);
-    font: inherit;
-    font-size: .88rem;
-    font-weight: 620;
-    cursor: pointer;
-    text-align: left;
-  }
-  .atlas-explorer-sidebar {
-    display: none;
-    position: static;
-    top: auto;
-    width: 100%;
-    height: auto;
-    max-height: min(70vh, 570px);
-    padding: 12px;
-    border: 1px solid var(--ax-line);
-    border-radius: 10px;
-    background: var(--ax-surface);
-  }
-  .atlas-explorer--mobile-open .atlas-explorer-sidebar { display: block; }
-  .atlas-explorer-main { width: 100%; padding: 18px 0 32px; }
-  .atlas-explorer-title-row { margin-bottom: 16px; }
-  .atlas-explorer-title-row :is(h1, h2) { font-size: 1.48rem; }
+  .atlas-explorer { display: flex; flex-direction: column; width: calc(100% - 28px); gap: 12px; min-height: 0; margin: 0 14px; transition: none; }
+  .atlas-explorer-mobile-toggle { display: block; width: 100%; padding: 10px 13px; border: 1px solid var(--ax-line); border-radius: 8px; background: var(--ax-panel); color: var(--ax-accent-strong); font: inherit; font-size: .88rem; font-weight: 620; cursor: pointer; text-align: left; }
+  .atlas-explorer-sidebar,
+  .atlas-explorer--sidebar-fixed .atlas-explorer-sidebar { display: none; position: static; top: auto; bottom: auto; left: auto; width: 100%; height: min(70vh, 570px); border: 1px solid var(--ifm-toc-border-color, var(--ax-line)); border-radius: 8px; transition: none; }
+  .atlas-explorer-sidebar-inner { width: 100%; }
+  .atlas-explorer-sidebar-toggle { display: none; }
+  .atlas-explorer--mobile-open .atlas-explorer-sidebar { display: flex; }
+  .atlas-explorer-main { width: 100%; padding: 8px 0 32px; }
+  .atlas-explorer-theme + .atlas-explorer-theme { margin-top: 20px; }
+  .atlas-explorer-category-body { padding: 10px; }
+  .atlas-explorer-title-row { padding-right: 8px; }
+  .atlas-explorer-theme-heading { padding: 12px; }
+  .atlas-explorer-contents { margin-bottom: 30px; }
 }
 @media (max-width: 500px) {
-  .atlas-explorer-pathologies { grid-template-columns: minmax(0, 1fr); }
-  .atlas-explorer-panel-heading { padding: 12px 13px; }
-  .atlas-explorer-panel-body { padding: 13px; }
-  .atlas-explorer .atlas-explorer-pathology .display-card-thumb { flex-basis: 82px !important; width: 82px !important; min-width: 82px !important; }
+  .atlas-explorer-contents-grid, .atlas-explorer-pathologies,
+  .atlas-explorer-category-body > .atlas-explorer-pathologies,
+  .atlas-explorer-category-body > .atlas-explorer-subdivision > .atlas-explorer-pathologies { grid-template-columns: minmax(0, 1fr); }
+  .atlas-explorer-contents-grid { gap: 12px; }
 }
 
-/* Cartes compactes : neutraliser les pseudo-éléments des cartes partagées. */
-.atlas-explorer .atlas-explorer-pathology .display-card::before,
-.atlas-explorer .atlas-explorer-pathology .display-card::after { content: none !important; display: none !important; }
 
 /* ================================================================
    Atlas – espacements et fiches générales intégrées aux titres
@@ -456,15 +443,19 @@
   row-gap: 7px;
 }
 
-.atlas-explorer-title-row :is(h1, h2),
-.atlas-explorer-panel-heading :is(h2, h3),
-.atlas-explorer-subdivision-heading :is(h3, h4) {
+.atlas-explorer-title-row :is(h1, h2, h3),
+.atlas-explorer-panel-heading :is(h2, h3, h4),
+.atlas-explorer-subdivision-heading :is(h2, h3, h4, h5) {
   flex: 0 1 auto;
   min-width: 0;
 }
 
-.atlas-explorer-subdivision-heading { margin-bottom: 11px; }
-.atlas-explorer-subdivision-heading :is(h3, h4) { margin-bottom: 0; }
+/* Le titre de catégorie occupe l'espace restant, la fiche générale reste indépendante. */
+.atlas-explorer-title-row :is(h1, h2, h3) { flex: 1 1 220px; }
+.atlas-explorer-title-row { column-gap: 6px; row-gap: 0; }
+.atlas-explorer-title-row > .atlas-explorer-general-links { margin: 5px 0; }
+.atlas-explorer-subdivision-heading { margin-bottom: 11px; padding: 5px 8px; background: var(--ax-catalogue-body); border-radius: var(--ifm-global-radius); }
+.atlas-explorer-subdivision-heading :is(h2, h3, h4, h5) { margin-bottom: 0; }
 
 .atlas-explorer-general-links {
   display: inline-flex;
@@ -481,7 +472,7 @@
   flex: 0 0 auto;
   padding: 4px 8px;
   margin: 0;
-  border: 1px solid #c6dbcd;
+  border: 1px solid var(--ax-general-border);
   border-radius: 6px;
   background: var(--ax-tint);
   color: var(--ax-accent-strong);
@@ -490,9 +481,9 @@
 }
 .atlas-explorer .atlas-explorer-general-links .atlas-ui-general-pathology-link:hover,
 .atlas-explorer .atlas-explorer-general-links .atlas-ui-general-pathology-link:focus-visible {
-  background: #e2efe6;
-  border-color: #9dc4a9;
-  color: var(--ax-accent-strong);
+  background: var(--ax-toc-theme);
+  border-color: var(--ax-accent);
+  color: var(--ax-toc-theme-ink);
   box-shadow: none;
 }
 .atlas-explorer .atlas-explorer-general-links .atlas-ui-general-pathology-kicker {
@@ -503,19 +494,16 @@
   white-space: nowrap;
 }
 
-[data-theme="dark"] .atlas-explorer .atlas-explorer-general-links .atlas-ui-general-pathology-link {
-  border-color: #42644e;
-  background: var(--ax-tint);
-  color: var(--ax-accent-strong);
-}
-[data-theme="dark"] .atlas-explorer .atlas-explorer-general-links .atlas-ui-general-pathology-link:hover,
-[data-theme="dark"] .atlas-explorer .atlas-explorer-general-links .atlas-ui-general-pathology-link:focus-visible {
-  border-color: #5b946d;
-  background: #2b4935;
-  color: var(--ax-accent-strong);
-}
-
-@media (max-width: 740px) {
-  .atlas-explorer-sidebar { padding-top: 18px; }
-}
-
+/* Liens réels : même présentation que les anciens boutons, y compris
+   au survol. Le navigateur peut afficher leur destination ou les ouvrir
+   dans un nouvel onglet. */
+.atlas-explorer a.atlas-explorer-nav-choice,
+.atlas-explorer a.atlas-explorer-all-categories,
+.atlas-explorer a.atlas-explorer-category-focus,
+.atlas-explorer .atlas-explorer-focus-bar a { text-decoration: none !important; }
+.atlas-explorer a.atlas-explorer-nav-choice:hover,
+.atlas-explorer a.atlas-explorer-all-categories:hover { color: var(--ifm-menu-color, inherit); }
+.atlas-explorer .atlas-explorer-nav-line:is(.is-active, .has-active-child) > a.atlas-explorer-nav-choice,
+.atlas-explorer a.atlas-explorer-all-categories.is-active { color: var(--ifm-menu-color-active, inherit); }
+.atlas-explorer a.atlas-explorer-category-focus:hover { color: inherit; }
+.atlas-explorer-route-missing { padding-block: 1rem 2rem; }

@@ -1,36 +1,294 @@
 // src/pages/AtlasExplorer.jsx
-// Navigation latérale et catalogue des pathologies : propres à la page Atlas.
-// Strapi, ses clés de classification et le rendu des fiches restent gérés par
-// CasCliniques.jsx via les props `sections`, `renderItem` et `renderGeneralLink`.
+// Navigation et catalogue Atlas. L’ordre est fourni par la taxonomie Strapi.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Link, useLocation, useNavigationType } from 'react-router-dom';
+import { BottomExpandIcon, BottomCollapseIcon } from '../components/Icons';
 import './AtlasExplorer.css';
+import { ATLAS_HOME, atlasThemePath, atlasCategoryPath, normalizeAtlasPath } from './AtlasTaxonomy';
+export { atlasThemePath, atlasCategoryPath } from './AtlasTaxonomy';
 
-const useIsomorphicLayoutEffect =
-  typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+const EMPTY = [];
+// Même préférence de repliage que CaseDetail.
+const LS_KEY_COLLAPSE = 'cd-sidebar-collapsed';
+const UNTHEMED_GROUP = 'theme:__unthemed__';
+const categoryKey = (node) => `category:${node.key}`;
+const subcategoryKey = (category, node) => `${categoryKey(category)}/subcategory:${node.key}`;
+const subdivisionKey = (category, subcategory, node) => `${subcategoryKey(category, subcategory)}/subdivision:${node.key}`;
+const anchorId = (key) => `atlas-section-${encodeURIComponent(key)}`;
+const formatNumber = (n) => String(n).padStart(2, '0');
+// Les mêmes chemins sont utilisés par le routeur et le catalogue.
+export function buildAtlasNavigation(groups) {
+  const index = new Map();
+  for (const group of groups) {
+    index.set(normalizeAtlasPath(atlasThemePath(group)), { group, key: group.key, trail: [group.key] });
+    for (const category of group.categories) {
+      const key = categoryKey(category);
+      index.set(normalizeAtlasPath(atlasCategoryPath(group, category)), { group, category, key, trail: [group.key, key] });
+    }
+  }
+  return index;
+}
 
-/* ================================================================
-   EXPLORATEUR DE L'ATLAS
-   Navigation documentaire : catégories > sous-catégories > subdivisions.
-   Consomme les sections existantes, sans changement de schéma Strapi.
-   Ce composant ne concerne pas les pages Entraînement.
-   ================================================================ */
-export default function AtlasExplorer({ sections, renderItem, renderGeneralLink }) {
-  // Entrée dans l’Atlas : aucune sélection = TOUTES les catégories en continu.
-  // Une sélection dans le sommaire sert uniquement à isoler une branche.
-  const [selectedKey, setSelectedKey] = useState('');
-  const [expandedCategories, setExpandedCategories] = useState({});
-  const [expandedSubcategories, setExpandedSubcategories] = useState({});
-  // Sur petit écran, rendre les catégories directement accessibles à l’arrivée.
-  const [mobileNavigationOpen, setMobileNavigationOpen] = useState(true);
+// Les catégories v5 ou sans thème restent visibles, après les thèmes connus.
+// Aucun thème vide n’est affiché : le catalogue représente les fiches du tab actif.
+export function groupAtlasThemes(sections, themes) {
+  const groups = [];
+  const byId = new Map();
+  for (const theme of themes || EMPTY) {
+    if (!theme.id || byId.has(theme.id)) continue;
+    const group = { key: `theme:${theme.id}`, label: theme.label, categories: [], unthemed: false };
+    byId.set(theme.id, group);
+    groups.push(group);
+  }
+  const unthemed = { key: UNTHEMED_GROUP, label: 'Sans thème', categories: [], unthemed: true };
+  for (const category of sections || EMPTY) {
+    (byId.get(category.themeId) || unthemed).categories.push(category);
+  }
+  if (unthemed.categories.length) groups.push(unthemed);
+  return groups.filter((group) => group.categories.length).map((group, index) => ({
+    ...group, number: group.unthemed ? null : index + 1,
+  }));
+}
+
+function Chevron() {
+  return <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5" /></svg>;
+}
+
+function NavNode({ label, level, nodeKey, activeKey, activeTrail, expanded, onToggle, to, children }) {
+  const hasChildren = Boolean(children);
+  const open = hasChildren && Boolean(expanded[nodeKey]);
+  const current = activeKey === nodeKey;
+  const activeChild = !current && activeTrail.includes(nodeKey);
+  const childrenId = `${anchorId(nodeKey)}-nav`;
+  return (
+    <div className={`atlas-explorer-nav-node atlas-explorer-nav-node--${level}`}>
+      <div className={`atlas-explorer-nav-line atlas-explorer-nav-line--${level}${hasChildren ? ' has-kids' : ''}${current ? ' is-active' : ''}${activeChild ? ' has-active-child' : ''}`}>
+        <Link to={to} className="atlas-explorer-nav-choice"
+          aria-current={current ? 'page' : undefined}><span className="atlas-explorer-nav-text">{label}</span></Link>
+        {hasChildren && (
+          <button type="button" className="atlas-explorer-expander"
+            aria-label={`${open ? 'Replier' : 'Déplier'} : ${label}`} aria-expanded={open}
+            aria-controls={childrenId} onClick={() => onToggle(nodeKey)} />
+        )}
+      </div>
+      {hasChildren && (
+        <div id={childrenId} className={`atlas-explorer-nav-sublist${open ? ' is-open' : ''}`} aria-hidden={!open}>
+          <div className="atlas-explorer-nav-sublist-inner">
+            <div className="atlas-explorer-nav-children">{children}</div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function GeneralLinks({ items = EMPTY, renderGeneralLink }) {
+  if (!items.length) return null;
+  return <div className="atlas-explorer-general-links" aria-label="Fiches générales">
+    {items.map((item, index) => renderGeneralLink(item, index))}
+  </div>;
+}
+
+function Pathologies({ items = EMPTY, label, renderItem }) {
+  if (!items.length) return null;
+  return <div className="atlas-explorer-pathologies" aria-label={label || 'Pathologies'}>
+    {items.map((item, i) => <div className="atlas-explorer-pathology" key={item.documentId || item.id || item.slug || i}>
+      {renderItem(item, i, 'atlas-list')}
+    </div>)}
+  </div>;
+}
+
+// Équilibrer les deux colonnes sur l’ensemble des panneaux, en conservant
+// l’ordre de la taxonomie à l’intérieur de chacune. Pour les petits groupes,
+// rechercher la meilleure partition ; pour les grands, comparer plusieurs
+// partitions peu coûteuses. Le premier panneau reste toujours à gauche.
+export function packAtlasPanels(heights, gap) {
+  const n = heights.length;
+  if (!n) return { positions: [], height: 0 };
+  const weights = heights.map((height) => height + gap);
+  const total = weights.reduce((sum, weight) => sum + weight, 0);
+  let best = null;
+  const consider = (columns, left) => {
+    const imbalance = Math.abs(total - 2 * left);
+    const switches = columns.reduce((count, column, i) => count + (i > 0 && column !== columns[i - 1] ? 1 : 0), 0);
+    if (!best || imbalance < best.imbalance - 0.01 ||
+      (Math.abs(imbalance - best.imbalance) <= 0.01 && switches < best.switches)) {
+      best = { columns: [...columns], imbalance, switches };
+    }
+  };
+  // Point de départ : partitions contiguës, favorables à la lecture verticale.
+  let left = 0;
+  for (let split = 1; split <= n; split++) {
+    left += weights[split - 1];
+    consider(weights.map((_, i) => i < split ? 0 : 1), left);
+  }
+  if (n <= 16) {
+    const columns = Array(n).fill(0);
+    const visit = (index, sum) => {
+      if (index === n) { consider(columns, sum); return; }
+      columns[index] = 0; visit(index + 1, sum + weights[index]);
+      columns[index] = 1; visit(index + 1, sum);
+    };
+    visit(1, weights[0]);
+  } else {
+    // Pas de recherche exponentielle sur les très grandes catégories.
+    for (const order of [weights.map((_, i) => i), weights.map((_, i) => i).sort((a, b) => weights[b] - weights[a] || a - b)]) {
+      const sums = [0, 0], columns = Array(n).fill(0);
+      for (const i of order) {
+        const column = sums[0] <= sums[1] ? 0 : 1;
+        columns[i] = column; sums[column] += weights[i];
+      }
+      const first = columns[0];
+      consider(columns.map((c) => c ^ first), sums[first]);
+    }
+  }
+  const bottoms = [0, 0];
+  const positions = heights.map((height, i) => {
+    const column = best.columns[i], top = bottoms[column];
+    bottoms[column] += height + gap;
+    return { column, top };
+  });
+  return { positions, height: Math.max(...bottoms) - gap };
+}
+
+function MasonryPanels({ children }) {
+  const ref = useRef(null);
+  useIsomorphicLayoutEffect(() => {
+    const grid = ref.current;
+    if (!grid || typeof ResizeObserver === 'undefined') return undefined;
+    let frame = 0;
+    const panels = Array.from(grid.children);
+    const setProperty = (el, name, value) => {
+      if (el.style.getPropertyValue(name) !== value) el.style.setProperty(name, value);
+    };
+    const layout = () => {
+      frame = 0;
+      const css = window.getComputedStyle(grid);
+      if (css.getPropertyValue('--ax-panel-columns').trim() !== '2' || grid.clientWidth === 0) {
+        grid.classList.remove('is-packed');
+        grid.style.removeProperty('--ax-packed-height');
+        return;
+      }
+      const gap = Number.parseFloat(css.columnGap) || 0;
+      // Mesurer une fois les panneaux à leur largeur finale.
+      grid.classList.add('is-packed');
+      const heights = panels.map((panel) => panel.getBoundingClientRect().height);
+      const packed = packAtlasPanels(heights, gap);
+      panels.forEach((panel, i) => {
+        setProperty(panel, '--ax-panel-top', `${packed.positions[i].top}px`);
+        setProperty(panel, '--ax-panel-left', packed.positions[i].column ? 'calc((100% + var(--ax-panel-gap)) / 2)' : '0px');
+      });
+      setProperty(grid, '--ax-packed-height', `${packed.height}px`);
+    };
+    const schedule = () => {
+      if (!frame) frame = window.requestAnimationFrame(layout);
+    };
+    layout();
+    const observer = new ResizeObserver(schedule);
+    observer.observe(grid);
+    panels.forEach((panel) => observer.observe(panel));
+    return () => {
+      observer.disconnect();
+      if (frame) window.cancelAnimationFrame(frame);
+    };
+  }, [children]);
+  return <div ref={ref} className="atlas-explorer-panels">{children}</div>;
+}
+
+function Category({ category, focused, open, onToggle, to, headingLevel, renderItem, renderGeneralLink }) {
+  const node = category;
+  const key = categoryKey(category);
+  const hasBody = Boolean(node.directItems?.length || category.subcategories?.length);
+  const isOpen = hasBody && (focused || open);
+  const bodyId = `${anchorId(key)}-body`;
+  const Heading = `h${headingLevel}`;
+  const SubHeading = `h${Math.min(headingLevel + 1, 6)}`;
+  const DivHeading = `h${Math.min(headingLevel + 2, 6)}`;
+  const links = (items) => <GeneralLinks items={items} renderGeneralLink={renderGeneralLink} />;
+  const cards = (entry) => <Pathologies items={entry.directItems} label={`${entry.label} — fiches`} renderItem={renderItem} />;
+  const renderSubdivision = (sub, div) => (
+    <section key={div.key} className="atlas-explorer-subdivision" id={anchorId(subdivisionKey(category, sub, div))}>
+      <div className="atlas-explorer-subdivision-heading"><DivHeading>{div.label}</DivHeading>{links(div.generalItems)}</div>
+      {cards(div)}
+    </section>
+  );
+  return (
+    <section className={`atlas-explorer-category ${focused ? 'atlas-explorer-category--focused' : ''} ${isOpen ? 'is-open' : ''}`} id={anchorId(key)} tabIndex={-1} aria-label={node.label}>
+      <div className="atlas-explorer-title-row">
+        {!focused && hasBody && <button type="button" className="atlas-explorer-category-expander" aria-expanded={isOpen} aria-controls={bodyId}
+          aria-label={`${isOpen ? 'Replier' : 'Déplier'} : ${node.label}`} onClick={onToggle}><Chevron /></button>}
+        <Heading>
+          {!focused ? <Link className="atlas-explorer-category-focus" to={to}>{node.label}</Link>
+            : <span className="atlas-explorer-category-label">{node.label}</span>}
+        </Heading>
+        {links(node.generalItems)}
+      </div>
+      <div id={bodyId} hidden={!isOpen} className="atlas-explorer-category-body">
+        {isOpen && <>
+        {cards(node)}
+        {Boolean(category.subcategories?.length) && (
+          <MasonryPanels>
+            {category.subcategories.map((sub) => (
+              <section key={sub.key} className="atlas-explorer-panel" id={anchorId(subcategoryKey(category, sub))}>
+                <div className="atlas-explorer-panel-heading"><SubHeading>{sub.label}</SubHeading>{links(sub.generalItems)}</div>
+                <div className="atlas-explorer-panel-body">
+                  {cards(sub)}
+                  {(sub.subdivisions || EMPTY).map((div) => renderSubdivision(sub, div))}
+                </div>
+              </section>
+            ))}
+          </MasonryPanels>
+        )}
+        </>}
+      </div>
+    </section>
+  );
+}
+
+function Contents({ groups, showThemeHeadings }) {
+  return (
+    <nav className={`atlas-explorer-contents ${showThemeHeadings ? '' : 'atlas-explorer-contents--flat'}`} aria-label="Table des matières">
+      <div className="atlas-explorer-contents-header">
+        <h2>Table des matières</h2>
+      </div>
+      <div className="atlas-explorer-contents-grid">
+        {groups.map((group) => (
+          <div className="atlas-explorer-contents-group" key={group.key}>
+            {showThemeHeadings && <Link className="atlas-explorer-contents-theme" to={atlasThemePath(group)}>
+              {group.number !== null && <span className="atlas-explorer-theme-number">{formatNumber(group.number)}</span>}
+              <span>{group.label}</span><Chevron />
+            </Link>}
+            <ul className="atlas-explorer-contents-list">
+              {group.categories.map((cat) => <li key={cat.key}><Link to={atlasCategoryPath(group, cat)}>{cat.label}</Link></li>)}
+            </ul>
+          </div>
+        ))}
+      </div>
+    </nav>
+  );
+}
+
+export default function AtlasExplorer({ sections = EMPTY, themes = EMPTY, renderItem, renderGeneralLink }) {
+  const groups = useMemo(() => groupAtlasThemes(sections, themes), [sections, themes]);
+  const showThemeHeadings = themes.length > 0;
+  const { pathname, key: locationKey } = useLocation();
+  const navigationType = useNavigationType();
+  const [expanded, setExpanded] = useState({});
+  const [openCategories, setOpenCategories] = useState({});
+  const [mobileNavigationOpen, setMobileNavigationOpen] = useState(false);
+  const [collapsedDesktop, setCollapsedDesktop] = useState(() => {
+    try { return window.localStorage.getItem(LS_KEY_COLLAPSE) === '1'; }
+    catch { return false; }
+  });
+  const toggleSidebar = () => {
+    const next = !collapsedDesktop;
+    setCollapsedDesktop(next);
+    try { window.localStorage.setItem(LS_KEY_COLLAPSE, next ? '1' : '0'); } catch {}
+  };
   const mainRef = useRef(null);
   const explorerRef = useRef(null);
   const [sidebarDock, setSidebarDock] = useState(null);
-
-  // Le sommaire reste ancré au bord inférieur réel de la navbar. Avec
-  // position: sticky, il glissait de sa position initiale jusqu'au « top »
-  // CSS pendant les premiers pixels de scroll et pouvait passer sous la navbar.
-  // Mesurer sa position horizontale permet d'utiliser position: fixed sans
-  // le faire sortir visuellement de la grille à deux colonnes.
   useIsomorphicLayoutEffect(() => {
     const explorer = explorerRef.current;
     if (!explorer || typeof window === 'undefined') return undefined;
@@ -44,9 +302,6 @@ export default function AtlasExplorer({ sections, renderItem, renderGeneralLink 
       }
 
       const rect = explorer.getBoundingClientRect();
-      const firstColumn = window.getComputedStyle(explorer)
-        .gridTemplateColumns.split(/\s+/)[0];
-      const width = Number.parseFloat(firstColumn);
 
       // Préférer le bandeau entier plutôt que les seuls liens du menu.
       // Les sélecteurs couvrent les navbar classiques et les rôles ARIA.
@@ -66,12 +321,10 @@ export default function AtlasExplorer({ sections, renderItem, renderGeneralLink 
       const next = {
         top: Math.max(0, headerBottom),
         left: rect.left,
-        width: Number.isFinite(width) && width > 0 ? width : 292,
       };
       setSidebarDock((previous) => previous &&
         Math.abs(previous.top - next.top) < 0.5 &&
-        Math.abs(previous.left - next.left) < 0.5 &&
-        Math.abs(previous.width - next.width) < 0.5
+        Math.abs(previous.left - next.left) < 0.5
         ? previous : next
       );
     };
@@ -91,246 +344,94 @@ export default function AtlasExplorer({ sections, renderItem, renderGeneralLink 
     };
   }, []);
 
-  // Ne jamais supposer que l'ancienne sélection existe dans l'onglet courant.
-  // La taxonomie peut différer d'un tab Strapi à l'autre.
-  const active = useMemo(() => {
-    for (const category of sections) {
-      const categoryKey = `category:${category.key}`;
-      if (selectedKey === categoryKey) return { category, subcategory: null, subdivision: null };
-      for (const subcategory of category.subcategories || []) {
-        const subcategoryKey = `subcategory:${subcategory.key}`;
-        if (selectedKey === subcategoryKey) return { category, subcategory, subdivision: null };
-        for (const subdivision of subcategory.subdivisions || []) {
-          if (selectedKey === `subdivision:${subdivision.key}`) {
-            return { category, subcategory, subdivision };
-          }
-        }
-      }
-    }
-    return { category: null, subcategory: null, subdivision: null };
-  }, [sections, selectedKey]);
-
-  const currentCategoryKey = active.category ? `category:${active.category.key}` : '';
-  const currentSubcategoryKey = active.subcategory ? `subcategory:${active.subcategory.key}` : '';
-  const currentSubdivisionKey = active.subdivision ? `subdivision:${active.subdivision.key}` : '';
-  const activeKey = currentSubdivisionKey || currentSubcategoryKey || currentCategoryKey;
-
-  const selectNode = (key, categoryKey = '', subcategoryKey = '') => {
-    setSelectedKey(key);
-    // Une seule branche ouverte lorsqu’on choisit un titre dans le sommaire.
-    if (categoryKey) setExpandedCategories({ [categoryKey]: true });
-    if (subcategoryKey) setExpandedSubcategories({ [subcategoryKey]: true });
-    else setExpandedSubcategories({});
+  // L'URL est la seule source de vérité pour le focus : navigation directe,
+  // actualisation et historique navigateur suivent tous le même chemin.
+  const navigationIndex = useMemo(() => buildAtlasNavigation(groups), [groups]);
+  const active = navigationIndex.get(normalizeAtlasPath(pathname));
+  const activeKey = active?.key || '';
+  const isHome = normalizeAtlasPath(pathname) === ATLAS_HOME;
+  const displayedGroups = active ? [active.group] : EMPTY;
+  const toggle = (key) => setExpanded((prev) => ({ ...prev, [key]: !prev[key] }));
+  const activeGroupKey = active?.group.key;
+  useEffect(() => {
+    if (activeGroupKey) setExpanded((prev) => prev[activeGroupKey] ? prev : { ...prev, [activeGroupKey]: true });
     setMobileNavigationOpen(false);
-    if (mainRef.current) mainRef.current.scrollIntoView({ behavior: 'auto', block: 'start' });
-  };
-
-  // Les branches du sommaire sont repliées au départ. Leur dépliage ne
-  // filtre jamais le contenu principal : seul le choix d'un titre le fait.
-  const isCategoryOpen = (key) => Boolean(expandedCategories[key]);
-  const isSubcategoryOpen = (key) => Boolean(expandedSubcategories[key]);
-
-  const showAllCategories = () => {
-    setSelectedKey('');
-    setExpandedCategories({});
-    setExpandedSubcategories({});
-    setMobileNavigationOpen(false);
-    mainRef.current?.scrollIntoView({ behavior: 'auto', block: 'start' });
-  };
-
-  // Les fiches générales sont des accès associés au titre de leur rubrique.
-  // Elles ne sont jamais affichées comme des cartes de pathologies ordinaires.
-  const renderGeneralLinks = (items = []) => {
-    if (!items.length) return null;
-    return (
-      <div className="atlas-explorer-general-links" aria-label="Fiches générales">
-        {items.map((item, index) => renderGeneralLink(item, index))}
-      </div>
-    );
-  };
-
-  const renderPathologies = (items = [], label = 'Pathologies') => {
-    if (!items.length) return null;
-    return (
-      <div className="atlas-explorer-pathologies" aria-label={label}>
-        {items.map((item, i) => (
-          <div className="atlas-explorer-pathology" key={`direct:${item.documentId || item.id || item.slug || i}`}>
-            {renderItem(item, i, 'list')}
-          </div>
-        ))}
-      </div>
-    );
-  };
-
-  const selectedCategory = active.category;
-  const selectedSubcategory = active.subcategory;
-  const selectedSubdivision = active.subdivision;
-  // Aucun élément sélectionné : afficher chaque catégorie, de la première
-  // à la dernière, avec toutes ses sous-catégories, subdivisions et fiches.
-  const displayedCategories = selectedCategory ? [selectedCategory] : sections;
+  }, [pathname, locationKey, activeGroupKey]);
+  useIsomorphicLayoutEffect(() => {
+    // Sur Précédent/Suivant, ne pas écraser la restauration native du scroll.
+    if (typeof window === 'undefined' || navigationType === 'POP') return undefined;
+    const frame = window.requestAnimationFrame(() => mainRef.current?.scrollIntoView({ behavior: 'auto', block: 'start' }));
+    return () => window.cancelAnimationFrame(frame);
+  }, [pathname, navigationType]);
+  const commonNav = { activeKey, activeTrail: active?.trail || EMPTY, expanded, onToggle: toggle };
+  const renderCategoryNav = (group, category) => (
+    <NavNode key={category.key} {...commonNav} level="category" label={category.label}
+      nodeKey={categoryKey(category)} to={atlasCategoryPath(group, category)} />
+  );
 
   return (
-    <div
-      ref={explorerRef}
-      className={`atlas-explorer ${mobileNavigationOpen ? 'atlas-explorer--mobile-open' : ''} ${sidebarDock ? 'atlas-explorer--sidebar-fixed' : ''}`}
-      style={sidebarDock ? {
-        '--ax-header-offset': `${sidebarDock.top}px`,
-        '--ax-sidebar-left': `${sidebarDock.left}px`,
-        '--ax-sidebar-width': `${sidebarDock.width}px`,
-      } : undefined}
-    >
-      <button
-        type="button"
-        className="atlas-explorer-mobile-toggle"
-        onClick={() => setMobileNavigationOpen((open) => !open)}
-        aria-expanded={mobileNavigationOpen}
-        aria-controls="atlas-explorer-navigation"
-      >
-        {mobileNavigationOpen ? 'Masquer le sommaire' : 'Afficher le sommaire de l’Atlas'}
+    <div ref={explorerRef} className={`atlas-explorer ${mobileNavigationOpen ? 'atlas-explorer--mobile-open' : ''} ${sidebarDock ? 'atlas-explorer--sidebar-fixed' : ''} ${collapsedDesktop ? 'atlas-explorer--sidebar-collapsed' : ''}`}
+      style={sidebarDock ? { '--ax-header-offset': `${sidebarDock.top}px`, '--ax-sidebar-left': `${sidebarDock.left}px` } : undefined}>
+      <button type="button" className="atlas-explorer-mobile-toggle" onClick={() => setMobileNavigationOpen((open) => !open)}
+        aria-expanded={mobileNavigationOpen} aria-controls="atlas-explorer-navigation">
+        {mobileNavigationOpen ? 'Masquer la navigation' : 'Afficher la navigation de l’Atlas'}
       </button>
-      <aside className="atlas-explorer-sidebar" id="atlas-explorer-navigation" aria-label="Sommaire de l'Atlas">
-        <div className="atlas-explorer-sidebar-header">
-          <div className="atlas-explorer-sidebar-title">Atlas</div>
-          <div className="atlas-explorer-sidebar-subtitle">Pathologies orales</div>
-        </div>
-        <nav className="atlas-explorer-nav" aria-label="Catégories et subdivisions">
-          <button
-            type="button"
-            className={`atlas-explorer-all-categories ${!selectedCategory ? 'is-active' : ''}`}
-            onClick={showAllCategories}
-            aria-current={!selectedCategory ? 'page' : undefined}
-          >
-            Toutes les catégories
+      <aside className="atlas-explorer-sidebar" id="atlas-explorer-navigation" aria-label="Navigation de l’Atlas">
+        <div className="atlas-explorer-sidebar-inner">
+          <div className="atlas-explorer-sidebar-header" id="atlas-explorer-sidebar-home">
+            <Link to={ATLAS_HOME} className={`atlas-explorer-all-categories ${isHome ? 'is-active' : ''}`} aria-current={isHome ? 'page' : undefined}>Table des matières</Link>
+          </div>
+          <nav className="atlas-explorer-nav" id="atlas-explorer-sidebar-list" aria-label="Thèmes et catégories">
+            {groups.map((group) => showThemeHeadings ? (
+              <NavNode key={group.key} {...commonNav} level="theme" label={group.label} nodeKey={group.key} to={atlasThemePath(group)}>
+                {group.categories.map((category) => renderCategoryNav(group, category))}
+              </NavNode>
+            ) : <div key={group.key}>{group.categories.map((category) => renderCategoryNav(group, category))}</div>)}
+          </nav>
+          <button type="button" className="atlas-explorer-sidebar-toggle"
+            aria-controls="atlas-explorer-sidebar-home atlas-explorer-sidebar-list" aria-expanded={!collapsedDesktop}
+            title={collapsedDesktop ? 'Développer la barre latérale' : 'Réduire la barre latérale'}
+            aria-label={collapsedDesktop ? 'Développer la barre latérale' : 'Réduire la barre latérale'}
+            onClick={toggleSidebar}>
+            {collapsedDesktop ? <BottomExpandIcon className="expandButtonIcon_H1n0" /> : <BottomCollapseIcon className="collapseSidebarButtonIcon_DI0B" />}
           </button>
-          {sections.map((category) => {
-            const categoryKey = `category:${category.key}`;
-            const hasChildren = Boolean(category.subcategories?.length);
-            const open = hasChildren && isCategoryOpen(categoryKey);
-            return (
-              <div className="atlas-explorer-nav-category" key={category.key}>
-                <div className={`atlas-explorer-nav-line atlas-explorer-nav-line--category ${activeKey === categoryKey ? 'is-active' : ''}`}>
-                  {hasChildren ? (
-                    <button
-                      className={`atlas-explorer-expander ${open ? 'is-open' : ''}`}
-                      type="button"
-                      aria-label={`${open ? 'Replier' : 'Déplier'} : ${category.label}`}
-                      aria-expanded={open}
-                      onClick={() => {
-                        setExpandedCategories(open ? {} : { [categoryKey]: true });
-                        setExpandedSubcategories({});
-                      }}
-                    ><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg></button>
-                  ) : <span className="atlas-explorer-expander-placeholder" />}
-                  <button className="atlas-explorer-nav-choice" type="button" onClick={() => selectNode(categoryKey, categoryKey)} aria-current={activeKey === categoryKey ? 'page' : undefined}>
-                    {category.label}
-                  </button>
-                </div>
-                {open && (
-                  <div className="atlas-explorer-nav-children">
-                    {(category.subcategories || []).map((subcategory) => {
-                      const subcategoryKey = `subcategory:${subcategory.key}`;
-                      const hasSubdivisions = Boolean(subcategory.subdivisions?.length);
-                      const subOpen = hasSubdivisions && isSubcategoryOpen(subcategoryKey);
-                      return (
-                        <div key={subcategory.key} className="atlas-explorer-nav-subcategory">
-                          <div className={`atlas-explorer-nav-line atlas-explorer-nav-line--subcategory ${activeKey === subcategoryKey ? 'is-active' : ''}`}>
-                            {hasSubdivisions ? (
-                              <button
-                                className={`atlas-explorer-expander ${subOpen ? 'is-open' : ''}`}
-                                type="button"
-                                aria-label={`${subOpen ? 'Replier' : 'Déplier'} : ${subcategory.label}`}
-                                aria-expanded={subOpen}
-                                onClick={() => setExpandedSubcategories((state) => ({ ...state, [subcategoryKey]: !subOpen }))}
-                              ><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg></button>
-                            ) : <span className="atlas-explorer-expander-placeholder" />}
-                            <button className="atlas-explorer-nav-choice" type="button" onClick={() => selectNode(subcategoryKey, categoryKey, subcategoryKey)} aria-current={activeKey === subcategoryKey ? 'page' : undefined}>
-                              {subcategory.label}
-                            </button>
-                          </div>
-                          {subOpen && (
-                            <div className="atlas-explorer-nav-children atlas-explorer-nav-children--subdivisions">
-                              {subcategory.subdivisions.map((subdivision) => {
-                                const subdivisionKey = `subdivision:${subdivision.key}`;
-                                return (
-                                  <button
-                                    key={subdivision.key}
-                                    type="button"
-                                    className={`atlas-explorer-nav-leaf ${activeKey === subdivisionKey ? 'is-active' : ''}`}
-                                    onClick={() => selectNode(subdivisionKey, categoryKey, subcategoryKey)}
-                                    aria-current={activeKey === subdivisionKey ? 'page' : undefined}
-                                  >{subdivision.label}</button>
-                                );
-                              })}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </nav>
+        </div>
       </aside>
       <div className="atlas-explorer-main" ref={mainRef}>
-        {!selectedCategory && <h1 className="atlas-explorer-sr-only">Atlas des pathologies orales</h1>}
-        {displayedCategories.map((category) => {
-          const isFocusedCategory = selectedCategory?.key === category.key;
-          const focusedSubcategory = isFocusedCategory ? selectedSubcategory : null;
-          const focusedSubdivision = isFocusedCategory ? selectedSubdivision : null;
-          const visibleSubcategories = focusedSubcategory
-            ? [focusedSubcategory]
-            : category.subcategories || [];
-          const displayedTitle =
-            focusedSubdivision?.label || focusedSubcategory?.label || category.label;
-          const displayedGeneralItems =
-            focusedSubdivision?.generalItems || focusedSubcategory?.generalItems || category.generalItems;
-          // Titres cohérents dans les deux modes : un h1 unique pour l'Atlas
-          // complet, ou pour la rubrique sélectionnée quand on l'isole.
-          const CategoryHeading = selectedCategory ? 'h1' : 'h2';
-          const SubcategoryHeading = selectedCategory ? 'h2' : 'h3';
-          const SubdivisionHeading = selectedCategory ? 'h3' : 'h4';
-
+        {isHome ? <>
+          <h1 className="atlas-explorer-sr-only">Atlas des pathologies orales</h1>
+          <Contents groups={groups} showThemeHeadings={showThemeHeadings} />
+        </> : active ? (
+          <nav className="atlas-explorer-focus-bar" aria-label="Fil d’Ariane de l’Atlas">
+            <Link to={ATLAS_HOME}>← Table des matières</Link>
+            {active.category && showThemeHeadings && <Link className="atlas-explorer-focus-parent" to={atlasThemePath(active.group)}>{active.group.label}</Link>}
+          </nav>
+        ) : (
+          <div className="atlas-explorer-route-missing" role="status">
+            <h1>Rubrique introuvable</h1>
+            <p>Cette rubrique n’est plus disponible dans la taxonomie publiée.</p>
+            <Link to={ATLAS_HOME}>Revenir à la table des matières</Link>
+          </div>
+        )}
+        {displayedGroups.map((group) => {
+          const focusedCategory = active?.category;
+          const hasThemeTitle = !focusedCategory;
+          const ThemeHeading = active && !focusedCategory ? 'h1' : 'h2';
           return (
-            <section
-              className="atlas-explorer-category"
-              key={category.key}
-              aria-label={category.label}
-            >
-              <div className="atlas-explorer-title-row">
-                <CategoryHeading>{displayedTitle}</CategoryHeading>
-                {renderGeneralLinks(displayedGeneralItems)}
-              </div>
-              {!focusedSubcategory && renderPathologies(category.directItems, `${category.label} — fiches`)}
-              <div className={`atlas-explorer-panels ${focusedSubcategory ? 'atlas-explorer-panels--focused' : ''}`}>
-                {visibleSubcategories.map((subcategory) => {
-                  const visibleSubdivisions = focusedSubdivision
-                    ? [focusedSubdivision]
-                    : subcategory.subdivisions || [];
-                  return (
-                    <section key={subcategory.key} className="atlas-explorer-panel" aria-label={subcategory.label}>
-                      <div className="atlas-explorer-panel-heading">
-                        <SubcategoryHeading>{subcategory.label}</SubcategoryHeading>
-                        {/* Éviter de répéter la puce quand ce titre est déjà affiché en haut. */}
-                        {!focusedSubcategory && renderGeneralLinks(subcategory.generalItems)}
-                      </div>
-                      <div className="atlas-explorer-panel-body">
-                        {!focusedSubdivision && renderPathologies(subcategory.directItems, `${subcategory.label} — fiches`)}
-                        {visibleSubdivisions.map((subdivision) => (
-                          <section className="atlas-explorer-subdivision" key={subdivision.key} aria-label={subdivision.label}>
-                            <div className="atlas-explorer-subdivision-heading">
-                              <SubdivisionHeading>{subdivision.label}</SubdivisionHeading>
-                              {/* Une subdivision ciblée possède déjà sa fiche générale dans le grand titre. */}
-                              {!focusedSubdivision && renderGeneralLinks(subdivision.generalItems)}
-                            </div>
-                            {renderPathologies(subdivision.directItems, subdivision.label)}
-                          </section>
-                        ))}
-                      </div>
-                    </section>
-                  );
-                })}
+            <section key={group.key} className="atlas-explorer-theme" id={anchorId(group.key)} tabIndex={-1} aria-label={group.label}>
+              {hasThemeTitle && <div className="atlas-explorer-theme-heading">
+                {group.number !== null && <span className="atlas-explorer-theme-number">{formatNumber(group.number)}</span>}
+                <ThemeHeading>{group.label}</ThemeHeading>
+              </div>}
+              <div className={`atlas-explorer-category-grid ${focusedCategory ? 'atlas-explorer-category-grid--focused' : ''}`}>
+                {(focusedCategory ? [focusedCategory] : group.categories).map((category) => (
+                  <Category key={category.key} category={category} focused={Boolean(focusedCategory)}
+                    open={Boolean(openCategories[categoryKey(category)])}
+                    onToggle={() => setOpenCategories((prev) => ({ ...prev, [categoryKey(category)]: !prev[categoryKey(category)] }))}
+                    to={atlasCategoryPath(group, category)}
+                    headingLevel={focusedCategory ? 1 : hasThemeTitle ? (active ? 2 : 3) : 2}
+                    renderItem={renderItem} renderGeneralLink={renderGeneralLink} />
+                ))}
               </div>
             </section>
           );
