@@ -1,0 +1,108 @@
+/* src/pages/ReadingLayout.css
+ *
+ * Géométrie commune des pages avec navigation latérale.
+ * Les deux modules gardent leur propre menu et leur propre contenu.
+ * Une seule marge de lecture, portée par la colonne principale (pas par
+ * les titres, le fil d'Ariane, le corps de la fiche ou les sources).
+ */
+
+.atlas-explorer,
+.cd-shell {
+  /* Mode ouvert : même retrait des deux côtés, basé sur la marge gauche
+     historique du catalogue Atlas. */
+  --reading-layout-gutter-open: clamp(22px, 2.3vw, 42px);
+  --reading-layout-gutter-collapsed: clamp(24px, 8vw, 144px);
+  --reading-layout-gutter-mobile: 14px;
+  --reading-layout-width-collapsed: 1600px;
+  --reading-layout-padding-top: 1rem;
+  --reading-layout-padding-bottom: 2rem;
+  /* Une seule distance verticale, de part et d'autre du fil d'Ariane.
+     Le sommaire d'accueil conserve son retrait indépendant. */
+  --reading-layout-breadcrumb-gap: .875rem;
+
+  --reading-layout-gutter: var(--reading-layout-gutter-open);
+  --reading-layout-width: 100%;
+}
+
+/* Le menu replié laisse place à une colonne de lecture centrée et limitée
+   en largeur. On retrouve exactement les dimensions de l'Atlas. */
+.atlas-explorer--sidebar-collapsed,
+.cd-shell.is-collapsed {
+  --reading-layout-gutter: var(--reading-layout-gutter-collapsed);
+  --reading-layout-width: var(--reading-layout-width-collapsed);
+}
+
+/* Pour l'instant, on ne change pas les seuils de navigation des modules.
+   En mode mobile/drawer, mêmes marges compactes des deux côtés. */
+@media (max-width: 980px) {
+  .cd-shell,
+  .cd-shell.is-collapsed {
+    --reading-layout-gutter: var(--reading-layout-gutter-mobile);
+    --reading-layout-width: 100%;
+  }
+}
+
+@media (max-width: 740px) {
+  .atlas-explorer,
+  .atlas-explorer--sidebar-collapsed {
+    --reading-layout-gutter: var(--reading-layout-gutter-mobile);
+    --reading-layout-width: 100%;
+  }
+}
+
+.atlas-explorer-main,
+.cd-main {
+  width: 100%;
+  min-width: 0;
+  max-width: var(--reading-layout-width);
+  box-sizing: border-box;
+  margin-inline: auto;
+  padding-inline: var(--reading-layout-gutter);
+  padding-block: var(--reading-layout-padding-top) var(--reading-layout-padding-bottom);
+}
+
+/* Les vues avec fil d'Ariane emploient le même espace au-dessus
+   et en dessous de la navigation. */
+.atlas-explorer-main:has(> .atlas-explorer-breadcrumb-header),
+.cd-main {
+  padding-block-start: var(--reading-layout-breadcrumb-gap);
+}
+
+/* Même position et même densité du composant Breadcrumbs.
+   Sa typographie et ses couleurs restent entièrement inchangées. */
+.atlas-explorer-breadcrumb-header,
+.cd-page-header {
+  --ifm-breadcrumb-padding-vertical: .25rem;
+  --ifm-breadcrumb-padding-horizontal: .65rem;
+  --ifm-breadcrumb-spacing: .4rem;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  margin-block: 0 var(--reading-layout-breadcrumb-gap);
+  padding-block: 0;
+  border-bottom: 0;
+  box-shadow: none;
+}
+
+/* Évite de cumuler la marge interne du composant et celle de sa zone. */
+.atlas-explorer-breadcrumb-header > .breadcrumbsContainer_Wvrh,
+.cd-page-header > .breadcrumbsContainer_Wvrh,
+:is(.atlas-explorer-breadcrumb-header, .cd-page-header) .breadcrumbs {
+  margin-block: 0;
+  padding-block: 0;
+}
+
+/* Pas de filet sous le fil d'Ariane : seule la respiration verticale
+   sépare la navigation du titre ou du bandeau suivant. Limité aux deux
+   modules de lecture, sans modifier les liens ni leurs états actifs. */
+:is(.atlas-explorer-breadcrumb-header, .cd-page-header) > nav.breadcrumbsContainer_Wvrh,
+:is(.atlas-explorer-breadcrumb-header, .cd-page-header) .breadcrumbs {
+  border-bottom: 0;
+  box-shadow: none;
+}
+
+:is(.atlas-explorer-breadcrumb-header, .cd-page-header) > nav.breadcrumbsContainer_Wvrh::after,
+:is(.atlas-explorer-breadcrumb-header, .cd-page-header) .breadcrumbs::after {
+  content: none;
+}

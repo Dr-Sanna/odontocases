@@ -2,6 +2,8 @@
 // Navigation et catalogue Atlas. L’ordre est fourni par la taxonomie Strapi.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigationType } from 'react-router-dom';
+import PageTitle from '../components/PageTitle';
+import Breadcrumbs from '../components/Breadcrumbs';
 import { BottomExpandIcon, BottomCollapseIcon } from '../components/Icons';
 import './AtlasExplorer.css';
 import { ATLAS_HOME, atlasThemePath, atlasCategoryPath, normalizeAtlasPath } from './AtlasTaxonomy';
@@ -154,6 +156,7 @@ export function packAtlasPanels(heights, gap) {
 
 function MasonryPanels({ children }) {
   const ref = useRef(null);
+  const single = Array.isArray(children) && children.length === 1;
   useIsomorphicLayoutEffect(() => {
     const grid = ref.current;
     if (!grid || typeof ResizeObserver === 'undefined') return undefined;
@@ -193,7 +196,19 @@ function MasonryPanels({ children }) {
       if (frame) window.cancelAnimationFrame(frame);
     };
   }, [children]);
-  return <div ref={ref} className="atlas-explorer-panels">{children}</div>;
+  return <div ref={ref} className={`atlas-explorer-panels${single ? ' atlas-explorer-panels--single' : ''}`}>{children}</div>;
+}
+
+// Un titre de page, et non un bandeau de catalogue, comme dans CaseDetail.
+function CatalogueTitle({ label, children }) {
+  return (
+    <div className="atlas-explorer-catalogue-title">
+      <div className="atlas-explorer-catalogue-title-copy">
+        <PageTitle description="">{label}</PageTitle>
+      </div>
+      {children}
+    </div>
+  );
 }
 
 function Category({ category, focused, open, onToggle, to, headingLevel, renderItem, renderGeneralLink }) {
@@ -215,15 +230,16 @@ function Category({ category, focused, open, onToggle, to, headingLevel, renderI
   );
   return (
     <section className={`atlas-explorer-category ${focused ? 'atlas-explorer-category--focused' : ''} ${isOpen ? 'is-open' : ''}`} id={anchorId(key)} tabIndex={-1} aria-label={node.label}>
-      <div className="atlas-explorer-title-row">
-        {!focused && hasBody && <button type="button" className="atlas-explorer-category-expander" aria-expanded={isOpen} aria-controls={bodyId}
-          aria-label={`${isOpen ? 'Replier' : 'Déplier'} : ${node.label}`} onClick={onToggle}><Chevron /></button>}
-        <Heading>
-          {!focused ? <Link className="atlas-explorer-category-focus" to={to}>{node.label}</Link>
-            : <span className="atlas-explorer-category-label">{node.label}</span>}
-        </Heading>
-        {links(node.generalItems)}
-      </div>
+      {focused ? (
+        <CatalogueTitle label={node.label}>{links(node.generalItems)}</CatalogueTitle>
+      ) : (
+        <div className="atlas-explorer-title-row">
+          {hasBody && <button type="button" className="atlas-explorer-category-expander" aria-expanded={isOpen} aria-controls={bodyId}
+            aria-label={`${isOpen ? 'Replier' : 'Déplier'} : ${node.label}`} onClick={onToggle}><Chevron /></button>}
+          <Heading><Link className="atlas-explorer-category-focus" to={to}>{node.label}</Link></Heading>
+          {links(node.generalItems)}
+        </div>
+      )}
       <div id={bodyId} hidden={!isOpen} className="atlas-explorer-category-body">
         {isOpen && <>
         {cards(node)}
@@ -246,19 +262,75 @@ function Category({ category, focused, open, onToggle, to, headingLevel, renderI
   );
 }
 
+// Vite découvre les couvertures locales au build. Aucun appel vers un fichier
+// absent, aucune modification du JSON Strapi et aucun nom de thème codé en dur.
+// Exemple : src/assets/atlas-themes/pathologies-infectieuses.webp
+const themeCoverFiles = import.meta.glob('../assets/atlas-themes/*.{webp,jpg,jpeg,png,avif}', {
+  eager: true, query: '?url', import: 'default',
+});
+const themeCovers = new Map();
+const coverExtensions = ['webp', 'avif', 'jpg', 'jpeg', 'png'];
+for (const [file, url] of Object.entries(themeCoverFiles).sort(([a], [b]) =>
+  coverExtensions.indexOf(a.split('.').pop()) - coverExtensions.indexOf(b.split('.').pop()) || a.localeCompare(b))) {
+  const slug = file.split('/').pop().replace(/\.[^.]+$/, '');
+  if (!themeCovers.has(slug)) themeCovers.set(slug, url);
+}
+
+// Le sommaire et le bandeau utilisent exactement la même couverture,
+// identifiée par le segment d'URL du thème.
+function getThemeCover(group) {
+  if (group.unthemed) return null;
+  const slug = atlasThemePath(group).slice(ATLAS_HOME.length + 1);
+  return themeCovers.get(slug) || null;
+}
+
+function ThemeCover({ cover, className, eager = false }) {
+  if (!cover) return null;
+  return (
+    <img key={cover} className={className} src={cover}
+      alt="" aria-hidden="true" loading={eager ? 'eager' : 'lazy'} decoding="async"
+      onError={(event) => { event.currentTarget.hidden = true; }} />
+  );
+}
+
+function ThemeBanner({ group }) {
+  const cover = getThemeCover(group);
+  // Sans illustration (par exemple « Sans thème »), garder le titre
+  // de page habituel au lieu d'imposer un bandeau vide.
+  if (!cover) return <CatalogueTitle label={group.label} />;
+  return (
+    <div className="atlas-explorer-theme-banner-frame">
+      <div className="atlas-explorer-theme-banner">
+        <ThemeCover cover={cover} className="atlas-explorer-theme-banner-cover" eager />
+        <div className="atlas-explorer-theme-banner-caption">
+          <h1>{group.label}</h1>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ContentsThemeCard({ group }) {
+  const to = atlasThemePath(group);
+  return (
+    <Link className="atlas-explorer-contents-theme" to={to}>
+      <ThemeCover cover={getThemeCover(group)} className="atlas-explorer-contents-cover" />
+      <div className="atlas-explorer-contents-theme-caption">
+        {group.number !== null && <span className="atlas-explorer-theme-number">{formatNumber(group.number)}</span>}
+        <h2>{group.label}</h2>
+        <Chevron />
+      </div>
+    </Link>
+  );
+}
+
 function Contents({ groups, showThemeHeadings }) {
   return (
     <nav className={`atlas-explorer-contents ${showThemeHeadings ? '' : 'atlas-explorer-contents--flat'}`} aria-label="Table des matières">
-      <div className="atlas-explorer-contents-header">
-        <h2>Table des matières</h2>
-      </div>
       <div className="atlas-explorer-contents-grid">
         {groups.map((group) => (
           <div className="atlas-explorer-contents-group" key={group.key}>
-            {showThemeHeadings && <Link className="atlas-explorer-contents-theme" to={atlasThemePath(group)}>
-              {group.number !== null && <span className="atlas-explorer-theme-number">{formatNumber(group.number)}</span>}
-              <span>{group.label}</span><Chevron />
-            </Link>}
+            {showThemeHeadings && <ContentsThemeCard group={group} />}
             <ul className="atlas-explorer-contents-list">
               {group.categories.map((cat) => <li key={cat.key}><Link to={atlasCategoryPath(group, cat)}>{cat.label}</Link></li>)}
             </ul>
@@ -351,6 +423,16 @@ export default function AtlasExplorer({ sections = EMPTY, themes = EMPTY, render
   const activeKey = active?.key || '';
   const isHome = normalizeAtlasPath(pathname) === ATLAS_HOME;
   const displayedGroups = active ? [active.group] : EMPTY;
+  // Même composant et même contrat (label/to) que CaseDetail.
+  const breadcrumbItems = active ? [
+    { label: 'Accueil', to: '/' },
+    { label: 'Atlas', to: ATLAS_HOME },
+    ...(!active.category || showThemeHeadings ? [{
+      label: active.group.label,
+      to: active.category ? atlasThemePath(active.group) : null,
+    }] : []),
+    ...(active.category ? [{ label: active.category.label, to: null }] : []),
+  ] : EMPTY;
   const toggle = (key) => setExpanded((prev) => ({ ...prev, [key]: !prev[key] }));
   const activeGroupKey = active?.group.key;
   useEffect(() => {
@@ -399,13 +481,18 @@ export default function AtlasExplorer({ sections = EMPTY, themes = EMPTY, render
       </aside>
       <div className="atlas-explorer-main" ref={mainRef}>
         {isHome ? <>
-          <h1 className="atlas-explorer-sr-only">Atlas des pathologies orales</h1>
+          <div className="page-header display-page-header atlas-explorer-home-header">
+            <div className="display-page-header-row">
+              <div className="display-page-header-copy">
+                <PageTitle description="Atlas de pathologies orales, variations physiologiques de la muqueuse et cas cliniques associés.">Atlas</PageTitle>
+              </div>
+            </div>
+          </div>
           <Contents groups={groups} showThemeHeadings={showThemeHeadings} />
         </> : active ? (
-          <nav className="atlas-explorer-focus-bar" aria-label="Fil d’Ariane de l’Atlas">
-            <Link to={ATLAS_HOME}>← Table des matières</Link>
-            {active.category && showThemeHeadings && <Link className="atlas-explorer-focus-parent" to={atlasThemePath(active.group)}>{active.group.label}</Link>}
-          </nav>
+          <div className="atlas-explorer-breadcrumb-header">
+            <Breadcrumbs items={breadcrumbItems} />
+          </div>
         ) : (
           <div className="atlas-explorer-route-missing" role="status">
             <h1>Rubrique introuvable</h1>
@@ -415,21 +502,17 @@ export default function AtlasExplorer({ sections = EMPTY, themes = EMPTY, render
         )}
         {displayedGroups.map((group) => {
           const focusedCategory = active?.category;
-          const hasThemeTitle = !focusedCategory;
-          const ThemeHeading = active && !focusedCategory ? 'h1' : 'h2';
+
           return (
             <section key={group.key} className="atlas-explorer-theme" id={anchorId(group.key)} tabIndex={-1} aria-label={group.label}>
-              {hasThemeTitle && <div className="atlas-explorer-theme-heading">
-                {group.number !== null && <span className="atlas-explorer-theme-number">{formatNumber(group.number)}</span>}
-                <ThemeHeading>{group.label}</ThemeHeading>
-              </div>}
-              <div className={`atlas-explorer-category-grid ${focusedCategory ? 'atlas-explorer-category-grid--focused' : ''}`}>
+              {!focusedCategory && <ThemeBanner group={group} />}
+              <div className="atlas-explorer-category-grid">
                 {(focusedCategory ? [focusedCategory] : group.categories).map((category) => (
                   <Category key={category.key} category={category} focused={Boolean(focusedCategory)}
                     open={Boolean(openCategories[categoryKey(category)])}
                     onToggle={() => setOpenCategories((prev) => ({ ...prev, [categoryKey(category)]: !prev[categoryKey(category)] }))}
                     to={atlasCategoryPath(group, category)}
-                    headingLevel={focusedCategory ? 1 : hasThemeTitle ? (active ? 2 : 3) : 2}
+                    headingLevel={focusedCategory ? 1 : 2}
                     renderItem={renderItem} renderGeneralLink={renderGeneralLink} />
                 ))}
               </div>
