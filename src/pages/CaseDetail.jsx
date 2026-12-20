@@ -1789,6 +1789,7 @@ export default function CaseDetail(props) {
   const location = useLocation();
 
   const kind = props?.kind || null;
+  const embedded = props?.embedded === true;
 
   // basePath docs: '/documentation' OU '' (URL courte)
   const docBasePath =
@@ -1814,19 +1815,19 @@ export default function CaseDetail(props) {
 
   // CASE slugs
   const pathologySlug = !isDocNamespace ? (props?.pathologySlug ?? params.pathologySlug ?? null) : null;
-  const caseSlug = !isDocNamespace ? (props?.caseSlug ?? params.caseSlug ?? props?.slug ?? params.slug ?? null) : null;
+  const caseSlug = !isDocNamespace && !embedded
+    ? (props?.caseSlug ?? params.caseSlug ?? props?.slug ?? params.slug ?? null)
+    : null;
 
   const isPresentationNamespace = Boolean(pathologySlug);
   const isPathologyPage = isPresentationNamespace && !caseSlug;
   const isCaseInPathology = isPresentationNamespace && Boolean(caseSlug);
   const isPlainCase = !isPresentationNamespace && !isDocNamespace;
 
-  const isNarrow = useIsNarrow(980);
-  const { mobileOpen, setMobileOpen } = useCaseDetailSidebar();
-  const [drawerView, setDrawerView] = useState('cases');
-
-  const navCrumb = location.state?.breadcrumb || null;
-  const pre = location.state?.prefetch || null;
+  // Une fiche intégrée appartient à la catégorie, pas à l'état de navigation
+  // d'une ancienne fiche (location.state peut avoir été conservé par le routeur).
+  const navCrumb = embedded ? null : location.state?.breadcrumb || null;
+  const pre = embedded ? props.generalItem : location.state?.prefetch || null;
 
   const expectedSlug = useMemo(() => {
     if (isDocNamespace) return docDisplaySlug;
@@ -1897,7 +1898,7 @@ export default function CaseDetail(props) {
   const [atlasTaxonomy, setAtlasTaxonomy] = useState(() => atlasTaxonomyCache);
 
   useEffect(() => {
-    if (!isPresentationNamespace) return undefined;
+    if (!isPresentationNamespace || (embedded && props.taxonomy)) return undefined;
 
     let ignore = false;
     loadAtlasTaxonomy({ force: refreshToken > 0 })
@@ -1911,7 +1912,7 @@ export default function CaseDetail(props) {
     return () => {
       ignore = true;
     };
-  }, [isPresentationNamespace, refreshToken]);
+  }, [isPresentationNamespace, refreshToken, embedded, props.taxonomy]);
 
   // stableType seulement pour les cas classiques (affichage)
   const [stableType, setStableType] = useState(() => {
@@ -1940,85 +1941,6 @@ export default function CaseDetail(props) {
       setIsReplacing(false);
     }
   }, [itemMatchesRoute, item]);
-
-  const [collapsedDesktop, setCollapsedDesktop] = useState(() => {
-    try {
-      return localStorage.getItem(LS_KEY_COLLAPSE) === '1';
-    } catch {
-      return false;
-    }
-  });
-
-  const [collapseDone, setCollapseDone] = useState(() => collapsedDesktop && !isNarrow);
-
-  useEffect(() => {
-    if (isNarrow) setMobileOpen(false);
-  }, [caseSlug, pathologySlug, docItemSlug, docSectionSlug, isNarrow, setMobileOpen]);
-
-  useEffect(() => {
-    if (isNarrow && mobileOpen) setDrawerView('cases');
-  }, [isNarrow, mobileOpen]);
-
-  useEffect(
-    () => () => {
-      setMobileOpen(false);
-    },
-    [setMobileOpen]
-  );
-
-  // lock body scroll on mobile drawer
-  useEffect(() => {
-    if (!isNarrow) return;
-
-    const prevOverflow = document.body.style.overflow;
-    const prevOverscroll = document.body.style.overscrollBehavior;
-
-    if (mobileOpen) {
-      document.body.style.overflow = 'hidden';
-      document.body.style.overscrollBehavior = 'contain';
-    } else {
-      document.body.style.overflow = prevOverflow || '';
-      document.body.style.overscrollBehavior = prevOverscroll || '';
-    }
-
-    const onKeyDown = (e) => {
-      if (e.key === 'Escape') setMobileOpen(false);
-    };
-
-    if (mobileOpen) document.addEventListener('keydown', onKeyDown);
-
-    return () => {
-      document.body.style.overflow = prevOverflow || '';
-      document.body.style.overscrollBehavior = prevOverscroll || '';
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [mobileOpen, isNarrow, setMobileOpen]);
-
-  const collapsed = isNarrow ? !mobileOpen : collapsedDesktop;
-
-  useEffect(() => {
-    if (isNarrow) return;
-    setCollapseDone(false);
-  }, [collapsedDesktop, isNarrow]);
-
-  useEffect(() => {
-    if (isNarrow) return;
-    if (collapsedDesktop) setCollapseDone(true);
-  }, [isNarrow]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const toggleSidebar = () => {
-    if (isNarrow) {
-      setMobileOpen((v) => !v);
-      return;
-    }
-    setCollapsedDesktop((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem(LS_KEY_COLLAPSE, next ? '1' : '0');
-      } catch {}
-      return next;
-    });
-  };
 
   // ---------- loaders ----------
   async function loadCaseBySlug(slugToLoad, { signal } = {}) {
@@ -2547,9 +2469,10 @@ export default function CaseDetail(props) {
     parentPathology?.classification,
   ]);
 
+  const effectiveTaxonomy = embedded && props.taxonomy ? props.taxonomy : atlasTaxonomy;
   const taxonomyBadges = useMemo(
-    () => resolveTaxonomyBadges(atlasTaxonomy, pathologyClassifications),
-    [atlasTaxonomy, pathologyClassifications]
+    () => resolveTaxonomyBadges(effectiveTaxonomy, pathologyClassifications),
+    [effectiveTaxonomy, pathologyClassifications]
   );
 
   const pathologyBadges = useMemo(() => {
@@ -2617,10 +2540,12 @@ export default function CaseDetail(props) {
     if (!isPresentationNamespace) return null;
 
     if (parentPathology?.slug === pathologySlug && parentPathology?.title) return parentPathology.title;
+    if (embedded) return displayItem?.title || provisional?.title || pathologySlug;
     if (navCrumb?.pathology?.title) return navCrumb.pathology.title;
     if (indexPatho?.[pathologySlug]?.title) return indexPatho[pathologySlug].title;
     return pathologySlug || 'Pathologie';
-  }, [isPresentationNamespace, navCrumb, indexPatho, pathologySlug, parentPathology?.slug, parentPathology?.title]);
+  }, [isPresentationNamespace, navCrumb, indexPatho, pathologySlug, parentPathology?.slug,
+    parentPathology?.title, embedded, displayItem?.title, provisional?.title]);
 
   const docCrumb = useMemo(() => {
     if (!isDocNamespace) return null;
@@ -2759,16 +2684,12 @@ export default function CaseDetail(props) {
     trainingHubTo,
   ]);
 
-  // Lightbox + plan de l'article
+  // Lightbox + référence au contenu (le plan est géré par CaseDetailLayout)
   const [lightbox, setLightbox] = useState(null);
   const contentRef = useRef(null);
   const outlineRootRef = useRef(null);
   const markdownScopeKey = String(displayItem?.slug || displayItem?.id || expectedSlug || 'x');
-  const {
-    items: outlineItems,
-    activeId: activeOutlineId,
-    scrollToHeading: scrollToOutlineHeading,
-  } = useCaseDetailOutline(outlineRootRef, markdownScopeKey);
+
 
   useEffect(() => {
     const el = contentRef.current;
@@ -2786,7 +2707,7 @@ export default function CaseDetail(props) {
       }
 
       if (t.tagName !== 'IMG') return;
-      if (t.dataset?.noLightbox === '1') return;
+      if (t.closest?.('[data-no-lightbox="1"]')) return;
       if (t.closest?.('.cd-child-card')) return;
 
       e.preventDefault();
@@ -2812,8 +2733,6 @@ export default function CaseDetail(props) {
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [lightbox]);
-
-  const drawerOpen = isNarrow && mobileOpen;
 
   const docChildSections = useMemo(() => {
     if (!isDocItemPage) return [];
@@ -3384,385 +3303,362 @@ export default function CaseDetail(props) {
     (usesDocumentationReferenceSystem && documentationNumberedCredits?.entries?.length)
   );
 
-  return (
-    <div className={['cd-shell', collapsed ? 'is-collapsed' : '', drawerOpen ? 'is-drawer-open' : ''].join(' ')}>
-      <Aside
-        mode={isDocNamespace ? 'docs' : isPresentationNamespace ? 'presentation' : 'cases'}
-        currentType={isPresentationNamespace || isDocNamespace ? null : effectiveType}
-        currentCaseSlug={
-          isPresentationNamespace ? (isCaseInPathology ? caseSlug : null) : isPlainCase ? caseSlug : null
-        }
-        currentPathologySlug={isPresentationNamespace ? pathologySlug : null}
-        collapsed={collapsed}
-        collapseDone={collapseDone}
-        setCollapseDone={setCollapseDone}
-        onToggle={toggleSidebar}
-        prefetchRelated={location.state?.relatedPrefetch || null}
-        isNarrow={isNarrow}
-        drawerView={drawerView}
-        setDrawerView={setDrawerView}
-        closeMobile={() => setMobileOpen(false)}
-        docBasePath={docBasePath}
-        docSubjectSlug={subjectSlug}
-        docChapterSlug={chapterSlug}
-        docItemSlug={docItemSlug}
-        docSectionSlug={docSectionSlug}
-        currentDocSections={docCurrentItemSections}
-        setCurrentDocSections={setDocCurrentItemSections}
-        pubState={PUB_STATE}
-        refreshToken={refreshToken}
-        outlineItems={outlineItems}
-        activeOutlineId={activeOutlineId}
-        onOutlineNavigate={scrollToOutlineHeading}
-      />
-
-      {drawerOpen && (
-        <div
-          className="cd-drawer-scrim"
-          role="button"
-          tabIndex={0}
-          aria-label="Fermer le menu"
-          onClick={() => setMobileOpen(false)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') setMobileOpen(false);
-          }}
-        />
+  // Un seul arbre de contenu, autonome ou inséré dans une catégorie Atlas.
+  const article = (
+    <article className={`casedetail${embedded ? ' atlas-explorer-general-article' : ''}`} ref={contentRef}>
+      {!embedded && (
+        <div className="cd-page-header">
+          <Breadcrumbs items={breadcrumbItems} />
+        </div>
       )}
 
-      <main className="cd-main" aria-hidden={drawerOpen}>
-        <article className="casedetail" ref={contentRef}>
-          <div className="cd-page-header">
-            <Breadcrumbs items={breadcrumbItems} />
-          </div>
+      <div className="cd-article-inner">
+        <div className="cd-content" ref={outlineRootRef}>
+          <div className="cd-entry-top">
+            <div className="cd-entry-heading-copy">
+              <div className="cd-entry-hero-copy">
+                <PageTitle description={displayItem?.excerpt || (embedded ? provisional?.excerpt : '') || ''}>
+                  {embedded ? props.categoryTitle : displayTitle}
+                </PageTitle>
+                {embedded && props.titleAccessory}
 
-          <div className="cd-article-inner">
-            <div className="cd-content" ref={outlineRootRef}>
-              <div className="cd-entry-top">
-                <div className="cd-entry-heading-copy">
-                  <div className="cd-entry-hero-copy">
-                    <PageTitle description={displayItem?.excerpt || ''}>{displayTitle}</PageTitle>
-
-                    {isPathologyPage && pathologyBadges.length > 0 && (
-                      <div className="cd-type-badge">
-                        <div className="cd-type-badges" aria-label="Badges de pathologie">
-                          {pathologyBadges.map((badge, index) => (
-                            <span
-                              key={`${badge.variant || 'info'}:${badge.text}:${index}`}
-                              className={`badge badge-soft-outline badge-${badge.variant || 'info'}`}
-                            >
-                              {badge.text}
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    {isPathologyPage && pathologyAliases.length > 0 && (
-                      <div className="cd-aliases" aria-label="Autres appellations de la pathologie">
-                        <span className="cd-aliases-label">
-                          {pathologyAliases.length > 1 ? 'Autres appellations :' : 'Autre appellation :'}
+                {isPathologyPage && pathologyBadges.length > 0 && (
+                  <div className="cd-type-badge">
+                    <div className="cd-type-badges" aria-label="Badges de pathologie">
+                      {pathologyBadges.map((badge, index) => (
+                        <span
+                          key={`${badge.variant || 'info'}:${badge.text}:${index}`}
+                          className={`badge badge-soft-outline badge-${badge.variant || 'info'}`}
+                        >
+                          {badge.text}
                         </span>
-                        <span className="cd-aliases-list">
-                          {pathologyAliases.map((alias) => (
-                            <span key={alias} className="cd-alias">{alias}</span>
-                          ))}
-                        </span>
-                      </div>
-                    )}
+                      ))}
+                    </div>
                   </div>
-                </div>
-              </div>
+                )}
 
-            {error && <div className="cd-state error">{error}</div>}
-
-            <div className="cd-entry-hero">
-              <div className="cd-entry-body">
-                {displayItem?.content ? (
-                  <CaseMarkdown
-                    scopeKey={markdownScopeKey}
-                    referenceNumbers={
-                      isDocNamespace
-                        ? documentationNumberedCredits?.citationNumbers
-                        : isPathologyPage
-                          ? pathologyNumberedCredits?.citationNumbers
-                          : null
-                    }
-                  >
-                    {renderedDisplayContent}
-                  </CaseMarkdown>
-                ) : (
-                  !displayItem && !error && <div className="cd-state">Chargement…</div>
+                {isPathologyPage && pathologyAliases.length > 0 && (
+                  <div className="cd-aliases" aria-label="Autres appellations de la pathologie">
+                    <span className="cd-aliases-label">
+                      {pathologyAliases.length > 1 ? 'Autres appellations :' : 'Autre appellation :'}
+                    </span>
+                    <span className="cd-aliases-list">
+                      {pathologyAliases.map((alias) => (
+                        <span key={alias} className="cd-alias">{alias}</span>
+                      ))}
+                    </span>
+                  </div>
                 )}
               </div>
             </div>
           </div>
 
-          {/* DOC children */}
-          {isDocNamespace && displayMatchesRoute && isDocItemPage && docChildSections.length > 0 && (
-            <section className="cd-children cd-doc-sections" aria-labelledby="cd-doc-sections-title">
-              <div className="cd-doc-sections-heading">
-                <h2 id="cd-doc-sections-title" className="cd-children-title">
-                  {docSectionsHeading}
-                </h2>
-              </div>
-
-              <ol className="cd-children-grid cd-doc-sections-grid">
-                {docChildSections.map((s, index) => {
-                  const to = buildDocPublicPath(docBasePath, {
-                    subjectSlug,
-                    chapterSlug,
-                    itemSlug: docItemSlug,
-                    sectionSlug: s.slug,
-                  });
-                  const sectionNumber = String(index + 1).padStart(2, '0');
-                  return (
-                    <li key={s.slug} className="cd-doc-section-item">
-                      <Link
-                        to={to}
-                        className="cd-child-card ui-card cd-doc-section-card"
-                        state={{ prefetch: { slug: s.slug, title: s.title || s.slug, type: 'doc' } }}
-                        aria-label={`Section ${index + 1} : ${s.title || s.slug}`}
-                      >
-                        <div className="cd-doc-section-card-top" aria-hidden="true">
-                          <span className="cd-doc-section-number">{sectionNumber}</span>
-
-                          <span className="cd-doc-section-visual">
-                            {s.coverUrl ? (
-                              <img
-                                className="cd-doc-section-cover"
-                                src={s.coverUrl}
-                                alt=""
-                                loading="lazy"
-                                data-no-lightbox="1"
-                              />
-                            ) : (
-                              <svg className="cd-doc-section-icon" viewBox="0 0 24 24">
-                                <path d="M7 3.75h7.35L18 7.4v12.85H7V3.75Z" />
-                                <path d="M14 3.75V7.8h4" />
-                                <path d="M9.75 11h5.5M9.75 14h5.5M9.75 17h3.4" />
-                              </svg>
-                            )}
-                          </span>
-                        </div>
-
-                        <div className="cd-doc-section-content">
-                          <div className="cd-child-title cd-doc-section-title">{s.title || s.slug}</div>
-                          {s.excerpt && <div className="cd-child-excerpt cd-doc-section-excerpt">{s.excerpt}</div>}
-                        </div>
-
-                        <span className="cd-doc-section-arrow" aria-hidden="true">
-                          <svg viewBox="0 0 24 24">
-                            <path d="M5 12h13M13 7l5 5-5 5" />
-                          </svg>
-                        </span>
-                      </Link>
-                    </li>
-                  );
-                })}
-              </ol>
-            </section>
-          )}
-
-          {/* PATHO gallery */}
-          {!isDocNamespace && isPathologyPage && displayMatchesRoute && pathologyGallery.length > 0 && (
-            <section className="cd-pathology-gallery" aria-labelledby="cd-pathology-gallery-title">
-              <h2 id="cd-pathology-gallery-title" className="cd-children-title">
-                Galerie
-              </h2>
-
-              <div ref={pathologyGalleryRowsRef} className="cd-pathology-gallery-grid">
-                {pathologyGalleryLayoutRows.map((row, rowIndex) => {
-                  const rowKey = row.units.map((unit) => unit.startIndex).join('-') || rowIndex;
-
-                  return (
-                    <div
-                      key={`gallery-row-${rowKey}`}
-                      className="cd-pathology-gallery-row"
-                      data-gallery-row={rowIndex}
-                      data-gallery-row-columns={row.usedColumns}
-                    >
-                      {row.units.map((unit) => {
-                        const unitItems = pathologyGallery.slice(unit.startIndex, unit.endIndex + 1);
-                        const unitSpan = unit.span || galleryLayoutUnitSpan(unit);
-                        const unitStyle = { '--cd-gallery-unit-span': unitSpan };
-
-                        if (unit.kind === 'single') {
-                          const galleryItem = unitItems[0];
-                          const itemKey = galleryItem?.id ?? `${galleryItem?.imageUrl}-${unit.startIndex}`;
-
-                          return (
-                            <div
-                              key={itemKey}
-                              className="cd-gallery-unit cd-gallery-unit-single cd-gallery-item-wrap is-size-1"
-                              data-gallery-index={unit.startIndex}
-                              style={unitStyle}
-                            >
-                              {renderPathologyGalleryFigure(galleryItem, unit.startIndex)}
-                            </div>
-                          );
-                        }
-
-                        const sharedSource = pathologyGallerySharedSources.byStartIndex.get(unit.startIndex) || null;
-                        const groupKey = `gallery-group-${unit.identity}-${unit.startIndex}`;
-
-                        return (
-                          <div
-                            key={groupKey}
-                            className={`cd-gallery-unit cd-gallery-unit-group is-size-${unitSpan}${sharedSource ? ' has-shared-band' : ''}`}
-                            data-gallery-group-size={unit.count}
-                            style={{
-                              ...unitStyle,
-                              '--cd-gallery-group-size': unit.count,
-                            }}
-                          >
-                            <div className="cd-gallery-group-grid">
-                              {unitItems.map((galleryItem, offset) => {
-                                const index = unit.startIndex + offset;
-                                const itemKey = galleryItem.id ?? `${galleryItem.imageUrl}-${index}`;
-
-                                return (
-                                  <div
-                                    key={itemKey}
-                                    className="cd-gallery-group-cell"
-                                    data-gallery-index={index}
-                                  >
-                                    {renderPathologyGalleryFigure(galleryItem, index, {
-                                      groupStartIndex: unit.startIndex,
-                                    })}
-                                  </div>
-                                );
-                              })}
-                            </div>
-
-                            {renderPathologyGallerySharedBand(sharedSource, unit.startIndex)}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          )}
-
-          {/* Cas cliniques associés à la pathologie Atlas */}
-          {!isDocNamespace && isPathologyPage && displayMatchesRoute && relatedCases.length > 0 && (
-            <section className="cd-children cd-related" aria-labelledby="cd-related-cases-title">
-              <div className="cd-related-head">
-                <h2 id="cd-related-cases-title" className="cd-children-title">
-                  Cas cliniques associés
-                </h2>
-              </div>
-
-              <ul className="cd-associated-cases-list">
-                {visibleRelatedCases.map((c) => (
-                  <li key={c.slug} className="cd-associated-case-item">
-                    <Link
-                      to={`/atlas/${pathologySlug}/${c.slug}`}
-                      state={{
-                        breadcrumb: {
-                          mode: 'atlas',
-                          pathology: {
-                            slug: pathologySlug,
-                            title: instantPathologyTitle || pathologySlug,
-                            badge: pathologyBadge, // ✅ compat : premier badge
-                            badges: pathologyBadges, // ✅ liste complète pour l'entête
-                          },
-                          case: { slug: c.slug, title: c.title || c.slug },
-                        },
-                        prefetch: { slug: c.slug, title: c.title || c.slug, type: c.type || 'presentation' },
-                      }}
-                      className="cd-associated-case-link"
-                      onMouseEnter={() => prefetchCase(c.slug, { publicationState: PUB_STATE }).catch(() => {})}
-                      onFocus={() => prefetchCase(c.slug, { publicationState: PUB_STATE }).catch(() => {})}
-                      onPointerDown={() => prefetchCase(c.slug, { publicationState: PUB_STATE }).catch(() => {})}
-                    >
-                      <span className="cd-associated-case-icon" aria-hidden="true">
-                        <AssociatedCaseIcon />
-                      </span>
-                      <span className="cd-associated-case-title">{c.title || c.slug}</span>
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-
-          {/* QA */}
-          {!isDocNamespace && displayMatchesRoute && qaList.length > 0 && (
-            <section className="qa-section">
-              <h2 className="qa-title">{isPathologyPage ? 'Questions (pathologie)' : 'Questions'}</h2>
-
-              {qaList.map((qa, i) => {
-                const qTxt = qa?.question || `Question ${i + 1}`;
-                const ans = qa?.answer || '';
-                return (
-                  <details key={qa?.id ?? `${markdownScopeKey}-qa-${i}`} className="qa-item">
-                    <summary className="qa-q">
-                      <span className="qa-num">{i + 1}.</span>
-                      <span className="qa-text">{qTxt}</span>
-                    </summary>
-
-                    <div className="qa-a">
-                      <CaseMarkdown>{ans}</CaseMarkdown>
-                    </div>
-                  </details>
-                );
-              })}
-            </section>
-          )}
-
-          {/* QUIZ */}
-          {!isDocNamespace && displayMatchesRoute && quizList.length > 0 && (
-            <section className="quiz-section">
-              <h2 className="quiz-title">{isPathologyPage ? 'Quiz (pathologie)' : 'Quiz'}</h2>
-
-              {quizList.map((qb, i) => (
-                <QuizBlock
-                  key={qb?.id ?? `${markdownScopeKey}-quiz-${i}`}
-                  block={qb}
-                  index={i}
-                  total={quizList.length}
-                  seedKey={`${markdownScopeKey}-${qb?.id ?? i}`}
-                  Markdown={CaseMarkdown}
-                />
-              ))}
-            </section>
-          )}
-
-          {/* PATHO : liens complémentaires, tout à la fin du contenu principal */}
-          {!isDocNamespace &&
-            isPathologyPage &&
-            displayMatchesRoute &&
-            pathologyFurtherLinksMarkdown && (
-              <section className="cd-further-links" aria-label="Pour aller plus loin">
-                <CaseMarkdown scopeKey={`${markdownScopeKey}-further-links`}>
-                  {pathologyFurtherLinksMarkdown}
-                </CaseMarkdown>
-              </section>
+        {error && (
+          <div className="cd-state error" role={embedded ? 'alert' : undefined}>
+            {error}
+            {embedded && (
+              <button type="button" className="atlas-explorer-general-retry"
+                onClick={() => setRefreshToken((value) => value + 1)}>
+                Réessayer
+              </button>
             )}
+          </div>
+        )}
 
+        <div className="cd-entry-hero">
+          <div className="cd-entry-body">
+            {displayItem?.content ? (
+              <CaseMarkdown
+                scopeKey={markdownScopeKey}
+                referenceNumbers={
+                  isDocNamespace
+                    ? documentationNumberedCredits?.citationNumbers
+                    : isPathologyPage
+                      ? pathologyNumberedCredits?.citationNumbers
+                      : null
+                }
+              >
+                {renderedDisplayContent}
+              </CaseMarkdown>
+            ) : (
+              !error && (embedded ? loading : !displayItem) && (
+                <div className="cd-state" role="status">Chargement…</div>
+              )
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Dans l'Atlas : la classification pédagogique suit le cours,
+          à la largeur du catalogue, avant la galerie et les crédits. */}
+      {embedded && props.afterCourse}
+
+      {/* DOC children */}
+      {isDocNamespace && displayMatchesRoute && isDocItemPage && docChildSections.length > 0 && (
+        <section className="cd-children cd-doc-sections" aria-labelledby="cd-doc-sections-title">
+          <div className="cd-doc-sections-heading">
+            <h2 id="cd-doc-sections-title" className="cd-children-title">
+              {docSectionsHeading}
+            </h2>
           </div>
 
-          {/* EXTRAS — hors du conteneur principal asymétrique */}
-          {displayMatchesRoute && showExtras && (
-            <section className="cd-extras">
-              <div className="cd-references cd-credits">
-                <h3>Sources et crédits</h3>
-                {isPathologyPage && usesPathologyReferenceSystem && pathologyNumberedCredits?.entries?.length ? (
-                  <NumberedCreditsList model={pathologyNumberedCredits} Markdown={CaseMarkdown} />
-                ) : isDocNamespace && usesDocumentationReferenceSystem && documentationNumberedCredits?.entries?.length ? (
-                  <NumberedCreditsList model={documentationNumberedCredits} Markdown={CaseMarkdown} />
-                ) : (
-                  <CaseMarkdown>{creditsMarkdown}</CaseMarkdown>
-                )}
-              </div>
-            </section>
-          )}
-        </article>
-      </main>
+          <ol className="cd-children-grid cd-doc-sections-grid">
+            {docChildSections.map((s, index) => {
+              const to = buildDocPublicPath(docBasePath, {
+                subjectSlug,
+                chapterSlug,
+                itemSlug: docItemSlug,
+                sectionSlug: s.slug,
+              });
+              const sectionNumber = String(index + 1).padStart(2, '0');
+              return (
+                <li key={s.slug} className="cd-doc-section-item">
+                  <Link
+                    to={to}
+                    className="cd-child-card ui-card cd-doc-section-card"
+                    state={{ prefetch: { slug: s.slug, title: s.title || s.slug, type: 'doc' } }}
+                    aria-label={`Section ${index + 1} : ${s.title || s.slug}`}
+                  >
+                    <div className="cd-doc-section-card-top" aria-hidden="true">
+                      <span className="cd-doc-section-number">{sectionNumber}</span>
 
-      {lightbox && (
+                      <span className="cd-doc-section-visual">
+                        {s.coverUrl ? (
+                          <img
+                            className="cd-doc-section-cover"
+                            src={s.coverUrl}
+                            alt=""
+                            loading="lazy"
+                            data-no-lightbox="1"
+                          />
+                        ) : (
+                          <svg className="cd-doc-section-icon" viewBox="0 0 24 24">
+                            <path d="M7 3.75h7.35L18 7.4v12.85H7V3.75Z" />
+                            <path d="M14 3.75V7.8h4" />
+                            <path d="M9.75 11h5.5M9.75 14h5.5M9.75 17h3.4" />
+                          </svg>
+                        )}
+                      </span>
+                    </div>
+
+                    <div className="cd-doc-section-content">
+                      <div className="cd-child-title cd-doc-section-title">{s.title || s.slug}</div>
+                      {s.excerpt && <div className="cd-child-excerpt cd-doc-section-excerpt">{s.excerpt}</div>}
+                    </div>
+
+                    <span className="cd-doc-section-arrow" aria-hidden="true">
+                      <svg viewBox="0 0 24 24">
+                        <path d="M5 12h13M13 7l5 5-5 5" />
+                      </svg>
+                    </span>
+                  </Link>
+                </li>
+              );
+            })}
+          </ol>
+        </section>
+      )}
+
+      {/* PATHO gallery */}
+      {!isDocNamespace && isPathologyPage && displayMatchesRoute && pathologyGallery.length > 0 && (
+        <section className="cd-pathology-gallery" aria-labelledby="cd-pathology-gallery-title">
+          <h2 id="cd-pathology-gallery-title" className="cd-children-title">
+            Galerie
+          </h2>
+
+          <div ref={pathologyGalleryRowsRef} className="cd-pathology-gallery-grid">
+            {pathologyGalleryLayoutRows.map((row, rowIndex) => {
+              const rowKey = row.units.map((unit) => unit.startIndex).join('-') || rowIndex;
+
+              return (
+                <div
+                  key={`gallery-row-${rowKey}`}
+                  className="cd-pathology-gallery-row"
+                  data-gallery-row={rowIndex}
+                  data-gallery-row-columns={row.usedColumns}
+                >
+                  {row.units.map((unit) => {
+                    const unitItems = pathologyGallery.slice(unit.startIndex, unit.endIndex + 1);
+                    const unitSpan = unit.span || galleryLayoutUnitSpan(unit);
+                    const unitStyle = { '--cd-gallery-unit-span': unitSpan };
+
+                    if (unit.kind === 'single') {
+                      const galleryItem = unitItems[0];
+                      const itemKey = galleryItem?.id ?? `${galleryItem?.imageUrl}-${unit.startIndex}`;
+
+                      return (
+                        <div
+                          key={itemKey}
+                          className="cd-gallery-unit cd-gallery-unit-single cd-gallery-item-wrap is-size-1"
+                          data-gallery-index={unit.startIndex}
+                          style={unitStyle}
+                        >
+                          {renderPathologyGalleryFigure(galleryItem, unit.startIndex)}
+                        </div>
+                      );
+                    }
+
+                    const sharedSource = pathologyGallerySharedSources.byStartIndex.get(unit.startIndex) || null;
+                    const groupKey = `gallery-group-${unit.identity}-${unit.startIndex}`;
+
+                    return (
+                      <div
+                        key={groupKey}
+                        className={`cd-gallery-unit cd-gallery-unit-group is-size-${unitSpan}${sharedSource ? ' has-shared-band' : ''}`}
+                        data-gallery-group-size={unit.count}
+                        style={{
+                          ...unitStyle,
+                          '--cd-gallery-group-size': unit.count,
+                        }}
+                      >
+                        <div className="cd-gallery-group-grid">
+                          {unitItems.map((galleryItem, offset) => {
+                            const index = unit.startIndex + offset;
+                            const itemKey = galleryItem.id ?? `${galleryItem.imageUrl}-${index}`;
+
+                            return (
+                              <div
+                                key={itemKey}
+                                className="cd-gallery-group-cell"
+                                data-gallery-index={index}
+                              >
+                                {renderPathologyGalleryFigure(galleryItem, index, {
+                                  groupStartIndex: unit.startIndex,
+                                })}
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        {renderPathologyGallerySharedBand(sharedSource, unit.startIndex)}
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Cas cliniques associés à la pathologie Atlas */}
+      {!isDocNamespace && isPathologyPage && displayMatchesRoute && relatedCases.length > 0 && (
+        <section className="cd-children cd-related" aria-labelledby="cd-related-cases-title">
+          <div className="cd-related-head">
+            <h2 id="cd-related-cases-title" className="cd-children-title">
+              Cas cliniques associés
+            </h2>
+          </div>
+
+          <ul className="cd-associated-cases-list">
+            {visibleRelatedCases.map((c) => (
+              <li key={c.slug} className="cd-associated-case-item">
+                <Link
+                  to={`/atlas/${pathologySlug}/${c.slug}`}
+                  state={{
+                    breadcrumb: {
+                      mode: 'atlas',
+                      pathology: {
+                        slug: pathologySlug,
+                        title: instantPathologyTitle || pathologySlug,
+                        badge: pathologyBadge, // ✅ compat : premier badge
+                        badges: pathologyBadges, // ✅ liste complète pour l'entête
+                      },
+                      case: { slug: c.slug, title: c.title || c.slug },
+                    },
+                    prefetch: { slug: c.slug, title: c.title || c.slug, type: c.type || 'presentation' },
+                  }}
+                  className="cd-associated-case-link"
+                  onMouseEnter={() => prefetchCase(c.slug, { publicationState: PUB_STATE }).catch(() => {})}
+                  onFocus={() => prefetchCase(c.slug, { publicationState: PUB_STATE }).catch(() => {})}
+                  onPointerDown={() => prefetchCase(c.slug, { publicationState: PUB_STATE }).catch(() => {})}
+                >
+                  <span className="cd-associated-case-icon" aria-hidden="true">
+                    <AssociatedCaseIcon />
+                  </span>
+                  <span className="cd-associated-case-title">{c.title || c.slug}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {/* QA */}
+      {!isDocNamespace && displayMatchesRoute && qaList.length > 0 && (
+        <section className="qa-section">
+          <h2 className="qa-title">{isPathologyPage ? 'Questions (pathologie)' : 'Questions'}</h2>
+
+          {qaList.map((qa, i) => {
+            const qTxt = qa?.question || `Question ${i + 1}`;
+            const ans = qa?.answer || '';
+            return (
+              <details key={qa?.id ?? `${markdownScopeKey}-qa-${i}`} className="qa-item">
+                <summary className="qa-q">
+                  <span className="qa-num">{i + 1}.</span>
+                  <span className="qa-text">{qTxt}</span>
+                </summary>
+
+                <div className="qa-a">
+                  <CaseMarkdown>{ans}</CaseMarkdown>
+                </div>
+              </details>
+            );
+          })}
+        </section>
+      )}
+
+      {/* QUIZ */}
+      {!isDocNamespace && displayMatchesRoute && quizList.length > 0 && (
+        <section className="quiz-section">
+          <h2 className="quiz-title">{isPathologyPage ? 'Quiz (pathologie)' : 'Quiz'}</h2>
+
+          {quizList.map((qb, i) => (
+            <QuizBlock
+              key={qb?.id ?? `${markdownScopeKey}-quiz-${i}`}
+              block={qb}
+              index={i}
+              total={quizList.length}
+              seedKey={`${markdownScopeKey}-${qb?.id ?? i}`}
+              Markdown={CaseMarkdown}
+            />
+          ))}
+        </section>
+      )}
+
+      {/* PATHO : liens complémentaires, tout à la fin du contenu principal */}
+      {!isDocNamespace &&
+        isPathologyPage &&
+        displayMatchesRoute &&
+        pathologyFurtherLinksMarkdown && (
+          <section className="cd-further-links" aria-label="Pour aller plus loin">
+            <CaseMarkdown scopeKey={`${markdownScopeKey}-further-links`}>
+              {pathologyFurtherLinksMarkdown}
+            </CaseMarkdown>
+          </section>
+        )}
+
+      </div>
+
+      {/* EXTRAS — hors du conteneur principal asymétrique */}
+      {displayMatchesRoute && showExtras && (
+        <section className="cd-extras">
+          <div className="cd-references cd-credits">
+            <h3>Sources et crédits</h3>
+            {isPathologyPage && usesPathologyReferenceSystem && pathologyNumberedCredits?.entries?.length ? (
+              <NumberedCreditsList model={pathologyNumberedCredits} Markdown={CaseMarkdown} />
+            ) : isDocNamespace && usesDocumentationReferenceSystem && documentationNumberedCredits?.entries?.length ? (
+              <NumberedCreditsList model={documentationNumberedCredits} Markdown={CaseMarkdown} />
+            ) : (
+              <CaseMarkdown>{creditsMarkdown}</CaseMarkdown>
+            )}
+          </div>
+        </section>
+      )}
+    </article>
+  );
+
+  const lightboxView = lightbox && (
         <div
           className="lb-backdrop"
           onClick={() => setLightbox(null)}
@@ -3775,8 +3671,191 @@ export default function CaseDetail(props) {
         >
           <img className="lb-img" src={lightbox.src} alt={lightbox.alt} />
         </div>
+      );
+
+  if (embedded) {
+    return <>{article}{lightboxView}</>;
+  }
+
+  return (
+    <CaseDetailLayout
+      caseSlug={caseSlug}
+      pathologySlug={pathologySlug}
+      docItemSlug={docItemSlug}
+      docSectionSlug={docSectionSlug}
+      outlineRootRef={outlineRootRef}
+      markdownScopeKey={markdownScopeKey}
+      lightbox={lightboxView}
+      asideProps={{
+        mode: isDocNamespace ? 'docs' : isPresentationNamespace ? 'presentation' : 'cases',
+        currentType: isPresentationNamespace || isDocNamespace ? null : effectiveType,
+        currentCaseSlug: isPresentationNamespace ? (isCaseInPathology ? caseSlug : null) : isPlainCase ? caseSlug : null,
+        currentPathologySlug: isPresentationNamespace ? pathologySlug : null,
+        prefetchRelated: location.state?.relatedPrefetch || null,
+        docBasePath,
+        docSubjectSlug: subjectSlug,
+        docChapterSlug: chapterSlug,
+        docItemSlug,
+        docSectionSlug,
+        currentDocSections: docCurrentItemSections,
+        setCurrentDocSections: setDocCurrentItemSections,
+        pubState: PUB_STATE,
+        refreshToken,
+      }}
+    >
+      {article}
+    </CaseDetailLayout>
+  );
+}
+
+/*
+ * La navigation est propre à une page autonome. La fiche intégrée n'instancie
+ * ni ce shell, ni le plan, ni le contexte du drawer (aucun scroll lock).
+ */
+function CaseDetailLayout({
+  caseSlug, pathologySlug, docItemSlug, docSectionSlug,
+  outlineRootRef, markdownScopeKey, asideProps, children, lightbox,
+}) {
+  const isNarrow = useIsNarrow(980);
+  const { mobileOpen, setMobileOpen } = useCaseDetailSidebar();
+  const [drawerView, setDrawerView] = useState('cases');
+  const [collapsedDesktop, setCollapsedDesktop] = useState(() => {
+    try {
+      return localStorage.getItem(LS_KEY_COLLAPSE) === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  const [collapseDone, setCollapseDone] = useState(() => collapsedDesktop && !isNarrow);
+
+  useEffect(() => {
+    if (isNarrow) setMobileOpen(false);
+  }, [caseSlug, pathologySlug, docItemSlug, docSectionSlug, isNarrow, setMobileOpen]);
+
+  useEffect(() => {
+    if (isNarrow && mobileOpen) setDrawerView('cases');
+  }, [isNarrow, mobileOpen]);
+
+  useEffect(
+    () => () => {
+      setMobileOpen(false);
+    },
+    [setMobileOpen]
+  );
+
+  // lock body scroll on mobile drawer
+  useEffect(() => {
+    if (!isNarrow) return;
+
+    const prevOverflow = document.body.style.overflow;
+    const prevOverscroll = document.body.style.overscrollBehavior;
+
+    if (mobileOpen) {
+      document.body.style.overflow = 'hidden';
+      document.body.style.overscrollBehavior = 'contain';
+    } else {
+      document.body.style.overflow = prevOverflow || '';
+      document.body.style.overscrollBehavior = prevOverscroll || '';
+    }
+
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setMobileOpen(false);
+    };
+
+    if (mobileOpen) document.addEventListener('keydown', onKeyDown);
+
+    return () => {
+      document.body.style.overflow = prevOverflow || '';
+      document.body.style.overscrollBehavior = prevOverscroll || '';
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [mobileOpen, isNarrow, setMobileOpen]);
+
+  const collapsed = isNarrow ? !mobileOpen : collapsedDesktop;
+
+  useEffect(() => {
+    if (isNarrow) return;
+    setCollapseDone(false);
+  }, [collapsedDesktop, isNarrow]);
+
+  useEffect(() => {
+    if (isNarrow) return;
+    if (collapsedDesktop) setCollapseDone(true);
+  }, [isNarrow]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const toggleSidebar = () => {
+    if (isNarrow) {
+      setMobileOpen((v) => !v);
+      return;
+    }
+    setCollapsedDesktop((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(LS_KEY_COLLAPSE, next ? '1' : '0');
+      } catch {}
+      return next;
+    });
+  };
+
+  const {
+    items: outlineItems,
+    activeId: activeOutlineId,
+    scrollToHeading: scrollToOutlineHeading,
+  } = useCaseDetailOutline(outlineRootRef, markdownScopeKey);
+  const drawerOpen = isNarrow && mobileOpen;
+
+  return (
+    <div className={['cd-shell', collapsed ? 'is-collapsed' : '', drawerOpen ? 'is-drawer-open' : ''].join(' ')}>
+      <Aside
+        {...asideProps}
+        collapsed={collapsed}
+        collapseDone={collapseDone}
+        setCollapseDone={setCollapseDone}
+        onToggle={toggleSidebar}
+        isNarrow={isNarrow}
+        drawerView={drawerView}
+        setDrawerView={setDrawerView}
+        closeMobile={() => setMobileOpen(false)}
+        outlineItems={outlineItems}
+        activeOutlineId={activeOutlineId}
+        onOutlineNavigate={scrollToOutlineHeading}
+      />
+      {drawerOpen && (
+        <div
+          className="cd-drawer-scrim"
+          role="button"
+          tabIndex={0}
+          aria-label="Fermer le menu"
+          onClick={() => setMobileOpen(false)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') setMobileOpen(false);
+          }}
+        />
       )}
+      <main className="cd-main" aria-hidden={drawerOpen}>
+        {children}
+      </main>
+      {lightbox}
     </div>
+  );
+}
+
+// Point d'entrée explicite pour l'Atlas. La requête détaillée, le cache
+// et le rendu Markdown, galerie et bibliographie sont ceux de CaseDetail.
+export function AtlasCategoryArticle({ item, title, taxonomy, titleAccessory, children }) {
+  return (
+    <CaseDetail
+      key={item.slug}
+      kind="cas-presentation"
+      pathologySlug={item.slug}
+      embedded
+      generalItem={item}
+      categoryTitle={title}
+      taxonomy={taxonomy}
+      titleAccessory={titleAccessory}
+      afterCourse={children}
+    />
   );
 }
 

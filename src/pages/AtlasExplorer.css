@@ -39,6 +39,9 @@
   --ax-toc-category: var(--ifm-color-emphasis-100);
   --ax-toc-category-hover: var(--ifm-color-emphasis-200);
   --ax-general-border: color-mix(in srgb, var(--ax-surface) 65%, var(--ax-accent));
+  /* Catalogue : tous les titres disposent de trois lignes au maximum. */
+  --ax-card-height: 4rem;
+  --ax-card-gap: 8px;
   /* Dimensions et couleurs de CaseDetail, isolées du catalogue. */
   --ax-side-open-w: 300px;
   --ax-side-collapsed-w: 56px;
@@ -336,8 +339,8 @@
 }
 
 /* ============================================================================
-   Catalogue en lecture : un seul niveau de cartes (les fiches de pathologie).
-   Les regroupements restent sémantiques mais ne sont plus des boîtes visuelles.
+   Catalogue en lecture : un tableau continu par sous-catégorie.
+   La catégorie reste ouverte, sans cadre extérieur supplémentaire.
    ============================================================================ */
 .atlas-explorer-theme, .atlas-explorer-category-grid, .atlas-explorer-category {
   min-width: 0;
@@ -449,124 +452,369 @@
 /* Aucun fond, bordure ou retrait autour de l'ensemble des fiches. */
 .atlas-explorer-category-body {
   container: atlas-catalogue / inline-size;
-  display: flex; flex-direction: column; gap: 24px; min-width: 0;
-  padding: 12px 0 26px;
+  display: flex; flex-direction: column; gap: 20px; min-width: 0;
+  padding: 12px 0 22px;
 }
 .atlas-explorer-category--focused > .atlas-explorer-category-body { padding: 0; }
 .atlas-explorer-category-body[hidden], .atlas-explorer-category-body:empty { display: none; }
 
-/* Les sous-catégories ont normalement deux cartes de largeur. Une sous-catégorie
-   unique occupe la largeur disponible au lieu de laisser une colonne vide.
-   Les panneaux multiples conservent le calcul équilibré existant. */
+/* Les panneaux avec subdivisions sont chacun sur une rangée pleine largeur.
+   Entre ces rangées, les panneaux simples gardent la disposition compacte
+   à deux colonnes, avec les mêmes espacements. */
+.atlas-explorer-panel-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
 .atlas-explorer-panels {
   --ax-panel-columns: 2;
-  --ax-panel-gap: 24px;
+  --ax-panel-gap: 16px;
   position: relative; display: grid;
   grid-template-columns: repeat(var(--ax-panel-columns), minmax(0, 1fr));
   gap: var(--ax-panel-gap); align-items: start; min-width: 0;
 }
 .atlas-explorer-panels--single { --ax-panel-columns: 1; }
 .atlas-explorer-panels.is-packed { display: block; height: var(--ax-packed-height, auto); }
-.atlas-explorer-panels.is-packed > .atlas-explorer-panel {
+.atlas-explorer-panels.is-packed > :is(.atlas-explorer-panel, .atlas-explorer-panel-pair) {
   position: absolute; width: calc((100% - var(--ax-panel-gap)) / 2);
   top: var(--ax-panel-top, 0px); left: var(--ax-panel-left, 0px);
 }
 .atlas-explorer-panel {
+  --ax-table-cell-bg: var(--doc-table-heading-bg);
+  --ax-classification-heading-bg: color-mix(in srgb, var(--doc-table-heading-bg-strong) 88%, var(--doc-accent));
+  --ax-classification-label-bg: var(--doc-table-heading-bg);
+  /* Adapter la colonne de classification à la largeur réelle du panneau,
+     indépendamment de la sidebar et du nombre de panneaux voisins. */
+  container: atlas-panel / inline-size;
   display: block; width: 100%; min-width: 0; margin: 0;
+  background: var(--ax-table-cell-bg);
+  border: 1px solid var(--doc-table-border-outer);
+  border-radius: var(--doc-table-radius);
+  overflow: hidden;
+}
+.atlas-explorer-panel-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: var(--ax-card-gap);
+  row-gap: 0;
+  width: 100%; min-width: 0;
+  align-items: start;
+}
+/* Aligner les cartes même si le titre d'un des deux petits groupes
+   est plus long. Sans subgrid, la grille garde son fonctionnement normal. */
+@supports (grid-template-rows: subgrid) {
+  .atlas-explorer-panel-pair > .atlas-explorer-panel {
+    display: grid;
+    grid-template-rows: subgrid;
+    grid-row: span 2;
+    align-self: stretch;
+  }
 }
 
-/* Hiérarchie des titres sans multiplication des fonds et des encadrements :
-   sous-catégorie (titre vert + filet) / subdivision (intertitre plus discret). */
+/* Tableau de classification : en-tête principal vert doux, subdivisions
+   sur fond gris chaud et cellules des subdivisions sur fond documentaire.
+   Les groupes simples conservent leurs deux colonnes de fiches. */
 .atlas-explorer-panel-heading, .atlas-explorer-subdivision-heading {
   display: flex; flex-wrap: wrap; align-items: center;
   gap: 6px 12px; min-width: 0;
 }
 .atlas-explorer-panel-heading {
-  margin: 0 0 12px; padding: 0 0 9px;
-  border-bottom: 1px solid var(--ax-line);
+  margin: 0;
+  padding: .42rem .6rem;
+  min-height: 2rem;
+  background: var(--ax-classification-heading-bg);
+  border-bottom: 1px solid var(--doc-table-border-outer);
 }
 .atlas-explorer-panel-heading :is(h2,h3,h4) {
   flex: 0 1 auto; min-width: 0; margin: 0;
-  color: var(--ax-accent-strong); font-size: 1.03rem; font-weight: 650;
-  letter-spacing: -.01em; line-height: 1.35; overflow-wrap: anywhere;
+  color: var(--ax-accent-strong); font-size: .96rem; font-weight: 680;
+  letter-spacing: -.01em; line-height: 1.3; overflow-wrap: anywhere;
 }
 .atlas-explorer-panel-body {
-  display: flex; flex-direction: column; gap: 18px; min-width: 0;
+  display: flex; flex-direction: column; gap: 0; min-width: 0;
 }
 .atlas-explorer-panel-body:empty { display: none; }
 .atlas-explorer-panel:has(> .atlas-explorer-panel-body:empty) > .atlas-explorer-panel-heading {
-  margin-bottom: 0;
+  border-bottom: 0;
 }
-.atlas-explorer-subdivision { min-width: 0; }
-.atlas-explorer-subdivision + .atlas-explorer-subdivision {
-  padding-top: 12px; border-top: 1px solid var(--ax-line);
+.atlas-explorer-subdivision {
+  --ax-table-cell-bg: var(--doc-table-surface);
+  min-width: 0;
+  background: var(--ax-table-cell-bg);
 }
-.atlas-explorer-subdivision-heading { margin: 0 0 9px; }
-.atlas-explorer-subdivision-heading :is(h3,h4,h5) {
-  flex: 0 1 auto; min-width: 0; margin: 0;
-  color: var(--ax-ink); font-size: .89rem; font-weight: 650;
-  line-height: 1.35; overflow-wrap: anywhere;
+.atlas-explorer-panel-body > .atlas-explorer-subdivision + .atlas-explorer-subdivision,
+.atlas-explorer-panel-body > .atlas-explorer-pathologies + .atlas-explorer-subdivision {
+  border-top: 1px solid var(--doc-table-border-inner);
+}
+.atlas-explorer-subdivision-heading {
+  margin: 0;
+  padding: .38rem .65rem .38rem .75rem;
+  column-gap: .4rem;
+  background: var(--ax-classification-label-bg);
+  border-bottom: 1px solid var(--doc-table-border-inner);
+}
+.atlas-explorer-subdivision-heading:last-child { border-bottom: 0; }
+.atlas-explorer-subdivision-heading :is(h3,h4,h5,h6) {
+  flex: 1 1 10rem; min-width: 0; margin: 0;
+  color: var(--doc-muted); font-size: .76rem; font-weight: 600;
+  line-height: 1.3; overflow-wrap: anywhere;
+}
+
+/* La subdivision est un en-tête de ligne, sur toute la hauteur des fiches
+   qu'elle regroupe. Pas de nouvelle boîte et pas de duplication des traits.
+   Si le panneau est trop étroit, le même en-tête revient au-dessus des
+   fiches. Une subdivision qui ne contient qu'un lien général reste entière. */
+@container atlas-panel (min-width: 410px) {
+  .atlas-explorer-subdivision:has(> .atlas-explorer-pathologies) {
+    display: grid;
+    grid-template-columns: clamp(5rem, 19%, 8rem) minmax(0, 1fr);
+    align-items: stretch;
+  }
+  .atlas-explorer-subdivision:has(> .atlas-explorer-pathologies) > .atlas-explorer-subdivision-heading {
+    flex-direction: column;
+    justify-content: center;
+    align-items: flex-start;
+    flex-wrap: nowrap;
+    gap: .35rem;
+    padding: .4rem .45rem;
+    border-bottom: 0;
+    border-inline-end: 1px solid var(--doc-table-border-inner);
+  }
+  .atlas-explorer-subdivision:has(> .atlas-explorer-pathologies) > .atlas-explorer-subdivision-heading :is(h3,h4,h5,h6) {
+    flex: 0 1 auto;
+    max-width: 100%;
+  }
+  .atlas-explorer-subdivision > .atlas-explorer-pathologies {
+    /* Si le libellé impose plus de hauteur, les rangées de fiches
+       occupent tout cet espace au lieu de laisser un bandeau vide. */
+    align-content: stretch;
+    align-items: stretch;
+    grid-auto-rows: minmax(var(--ax-card-height), auto);
+  }
 }
 
 /* Quatre fiches par largeur de catalogue, deux par sous-catégorie. La grille
    se replie sur sa largeur réelle (menu ouvert / fermé), pas sur le viewport. */
 .atlas-explorer-pathologies {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px; min-width: 0;
+  gap: var(--ax-card-gap); min-width: 0;
 }
 .atlas-explorer-pathology { position: relative; min-width: 0; display: flex; }
+/* Chaque séparateur n'appartient qu'à une cellule (fin de colonne / de rang).
+   Aucun outline superposé, aucun gap additionnel : le cadre, les intersections
+   et les traits entre cellules ont tous la même épaisseur de 1 px.
+   Deux colonnes par défaut, sans doubler le cadre sur les bords du tableau. */
+.atlas-explorer-panel .atlas-explorer-pathologies { gap: 0; }
+.atlas-explorer-panel .atlas-explorer-pathology {
+  border-inline-end: 1px solid var(--doc-table-border-inner);
+  border-block-end: 1px solid var(--doc-table-border-inner);
+}
+.atlas-explorer-panel .atlas-explorer-pathology:where(:nth-child(2n)) {
+  border-inline-end: 0;
+}
+.atlas-explorer-panel .atlas-explorer-pathology:where(
+  :nth-child(2n+1):nth-last-child(-n+2),
+  :nth-child(2n+1):nth-last-child(-n+2) ~ .atlas-explorer-pathology
+) {
+  border-block-end: 0;
+}
 .atlas-explorer-category-body > .atlas-explorer-pathologies,
 .atlas-explorer-panels--single .atlas-explorer-pathologies {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
+/* Un seul panneau prend toute la largeur : quatre colonnes sur grand écran. */
+@container atlas-catalogue (width > 760px) {
+  .atlas-explorer-panels--single .atlas-explorer-panel .atlas-explorer-pathology {
+    border-inline-end: 1px solid var(--doc-table-border-inner);
+    border-block-end: 1px solid var(--doc-table-border-inner);
+  }
+  .atlas-explorer-panels--single .atlas-explorer-panel .atlas-explorer-pathology:where(:nth-child(4n)) {
+    border-inline-end: 0;
+  }
+  .atlas-explorer-panels--single .atlas-explorer-panel .atlas-explorer-pathology:where(
+    :nth-child(4n+1):nth-last-child(-n+4),
+    :nth-child(4n+1):nth-last-child(-n+4) ~ .atlas-explorer-pathology
+  ) {
+    border-block-end: 0;
+  }
+  /* Le libellé gris prend la place d'une quatrième colonne de fiches :
+     trois cartes dans la partie droite gardent une largeur confortable.
+     Les éventuelles fiches directes du panneau restent à quatre colonnes. */
+  .atlas-explorer-panels--single .atlas-explorer-subdivision > .atlas-explorer-pathologies {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .atlas-explorer-panels--single .atlas-explorer-subdivision > .atlas-explorer-pathologies > .atlas-explorer-pathology {
+    border-inline-end: 1px solid var(--doc-table-border-inner);
+    border-block-end: 1px solid var(--doc-table-border-inner);
+  }
+  .atlas-explorer-panels--single .atlas-explorer-subdivision > .atlas-explorer-pathologies > .atlas-explorer-pathology:where(:nth-child(3n)) {
+    border-inline-end: 0;
+  }
+  .atlas-explorer-panels--single .atlas-explorer-subdivision > .atlas-explorer-pathologies > .atlas-explorer-pathology:where(
+    :nth-child(3n+1):nth-last-child(-n+3),
+    :nth-child(3n+1):nth-last-child(-n+3) ~ .atlas-explorer-pathology
+  ) {
+    border-block-end: 0;
+  }
+}
 @container atlas-catalogue (max-width: 760px) {
   .atlas-explorer-panels { --ax-panel-columns: 1; }
   .atlas-explorer-panels.is-packed { display: grid; height: auto; }
-  .atlas-explorer-panels.is-packed > .atlas-explorer-panel { position: static; width: 100%; }
+  .atlas-explorer-panels.is-packed > :is(.atlas-explorer-panel, .atlas-explorer-panel-pair) {
+    position: static; width: 100%;
+  }
   .atlas-explorer-category-body > .atlas-explorer-pathologies,
   .atlas-explorer-panels--single .atlas-explorer-pathologies {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+/* Un petit groupe du binôme n'occupe qu'un emplacement de carte. */
+.atlas-explorer-panel-pair .atlas-explorer-pathologies {
+  grid-template-columns: minmax(0, 1fr);
+}
+.atlas-explorer-panel-pair .atlas-explorer-panel .atlas-explorer-pathology {
+  border-inline-end: 0;
+  border-block-end: 1px solid var(--doc-table-border-inner);
+}
+.atlas-explorer-panel-pair .atlas-explorer-panel .atlas-explorer-pathology:where(:last-child) {
+  border-block-end: 0;
+}
 @container atlas-catalogue (max-width: 430px) {
   .atlas-explorer-category-body .atlas-explorer-pathologies {
     grid-template-columns: minmax(0, 1fr);
   }
+  .atlas-explorer-category-body .atlas-explorer-panel .atlas-explorer-pathology {
+    border-inline-end: 0;
+    border-block-end: 1px solid var(--doc-table-border-inner);
+  }
+  .atlas-explorer-category-body .atlas-explorer-panel .atlas-explorer-pathology:where(:last-child) {
+    border-block-end: 0;
+  }
+  .atlas-explorer-panel-pair {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--ax-panel-gap);
+  }
+  .atlas-explorer-panel-pair > .atlas-explorer-panel {
+    display: block;
+    grid-row: auto;
+  }
 }
 
-/* Les fiches de pathologie restent les seules cartes. Images cliniques de
-   taille proportionnée, titres toujours centrés en hauteur, alignés à gauche. */
+/* Cartes homogènes : la piste média et la piste texte suivent une
+   hauteur commune, quel que soit le ratio de l'image ou la longueur du titre. */
 .atlas-explorer .atlas-explorer-pathology > .atlas-catalogue-card {
-  display: grid; grid-template-columns: clamp(64px, 36%, 96px) minmax(0, 1fr);
+  display: grid;
+  grid-template-columns: clamp(48px, 30%, 72px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   align-items: stretch;
-  width: 100%; min-width: 0; min-height: 62px; height: auto; margin: 0; padding: 0;
-  overflow: hidden; border: 1px solid var(--ax-line); border-radius: 7px;
-  background: var(--ax-surface); color: var(--ax-ink); text-decoration: none !important;
+  width: 100%; min-width: 0;
+  height: var(--ax-card-height);
+  min-height: var(--ax-card-height);
+  max-height: var(--ax-card-height);
+  margin: 0; padding: 0;
+  overflow: hidden; border: 1px solid var(--ax-line);
+  border-radius: var(--ifm-global-radius, 6px);
+  background: var(--ax-surface); color: var(--ax-ink);
+  text-decoration: none !important;
   box-shadow: none; transition: background-color 140ms ease, border-color 140ms ease;
 }
-.atlas-explorer .atlas-explorer-pathology > a.atlas-catalogue-card:hover {
-  background: var(--ax-hover); border-color: var(--ax-accent); text-decoration: none !important;
+.atlas-explorer .atlas-explorer-pathology > a.atlas-catalogue-card:hover,
+.atlas-explorer .atlas-explorer-pathology > a.atlas-catalogue-card:focus-visible {
+  background: var(--ax-hover); border-color: var(--ax-accent);
+  text-decoration: none !important;
+}
+/* Les fiches hors sous-catégorie gardent leur présentation indépendante.
+   Dans un tableau, les images sont bord à bord, sans padding ni arrondi
+   individuel. La surface des fiches suit leur groupe : chaude par défaut,
+   blanche dans les subdivisions, y compris dans les emplacements vides. */
+.atlas-explorer .atlas-explorer-panel .atlas-explorer-pathology > .atlas-catalogue-card {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--ax-table-cell-bg);
+  color: var(--doc-text);
+}
+@container atlas-panel (min-width: 410px) {
+  /* Garder des vignettes généreuses malgré la colonne de classification.
+     La hauteur minimale est commune au catalogue, mais la cellule et
+     sa vignette s’étirent si le libellé de la subdivision est plus haut.
+     Le recadrage object-fit: cover préserve les proportions de la photo. */
+  .atlas-explorer .atlas-explorer-subdivision .atlas-explorer-pathology > .atlas-catalogue-card {
+    grid-template-columns: clamp(3.5rem, 34%, 4.5rem) minmax(0, 1fr);
+    height: auto;
+    min-height: var(--ax-card-height);
+    max-height: none;
+    align-self: stretch;
+  }
+  .atlas-explorer .atlas-explorer-subdivision .atlas-catalogue-card-body {
+    padding-inline: .35rem;
+  }
+}
+.atlas-explorer .atlas-explorer-panel .atlas-explorer-pathology > a.atlas-catalogue-card:hover,
+.atlas-explorer .atlas-explorer-panel .atlas-explorer-pathology > a.atlas-catalogue-card:focus-visible {
+  background: var(--ifm-menu-color-background-hover, var(--doc-table-heading-bg-strong));
+}
+.atlas-explorer .atlas-explorer-panel .atlas-explorer-pathology > a.atlas-catalogue-card:focus-visible {
+  outline: 2px solid var(--doc-table-heading-color);
+  outline-offset: -2px;
+}
+.atlas-explorer .atlas-explorer-panel .atlas-catalogue-card-thumb {
+  border-radius: 0;
+  background: transparent;
+}
+.atlas-explorer .atlas-explorer-panel .atlas-explorer-pathology .atlas-catalogue-card-thumb > svg {
+  color: var(--doc-muted);
 }
 .atlas-explorer .atlas-catalogue-card-thumb {
-  display: grid; place-items: center; position: relative; min-width: 0; min-height: 60px;
+  display: grid; place-items: center; position: relative;
+  min-width: 0; min-height: 0; width: 100%; height: 100%;
   margin: 0; padding: 0; background: var(--ax-panel); overflow: hidden;
 }
-.atlas-explorer .atlas-catalogue-card-thumb-img {
-  display: block; position: absolute; inset: 0; width: 100%; height: 100%;
-  object-fit: cover; margin: 0; padding: 0; border: 0; border-radius: 0;
+/* Le catalogue peut être rendu à l'intérieur de .casedetail. Une vignette
+   n'est pas une image de cours : neutraliser les règles générales de médias
+   (marges, height:auto, largeur intrinsèque, centrage et bordures). */
+.atlas-explorer .atlas-explorer-pathology .atlas-catalogue-card-thumb > img,
+.atlas-explorer .atlas-explorer-pathology .atlas-catalogue-card-thumb-img {
+  display: block !important;
+  position: absolute !important; inset: 0 !important;
+  width: 100% !important; height: 100% !important;
+  min-width: 0 !important; min-height: 0 !important;
+  max-width: none !important; max-height: none !important;
+  object-fit: cover !important; object-position: center !important;
+  aspect-ratio: auto !important;
+  margin: 0 !important; padding: 0 !important;
+  border: 0 !important; border-radius: 0 !important;
+  box-shadow: none !important; transform: none !important;
 }
-.atlas-explorer .atlas-catalogue-card-thumb > svg {
-  width: 58%; max-height: 44px; color: var(--ax-muted);
+.atlas-explorer .atlas-explorer-pathology .atlas-catalogue-card-thumb--empty > img,
+.atlas-explorer .atlas-explorer-pathology .atlas-catalogue-card-thumb--empty .atlas-catalogue-card-thumb-img {
+  object-fit: contain !important;
+  padding: .3rem !important;
+}
+.atlas-explorer .atlas-explorer-pathology .atlas-catalogue-card-thumb > svg {
+  display: block !important; position: static !important;
+  width: 60% !important; height: auto !important;
+  max-width: 44px !important; max-height: 70% !important;
+  margin: 0 !important; padding: 0 !important;
+  color: var(--ax-muted);
 }
 .atlas-explorer .atlas-catalogue-card-body {
   display: flex; flex-direction: column; justify-content: center; align-items: stretch;
-  min-width: 0; min-height: 0; margin: 0; padding: 7px 10px; text-align: left;
+  min-width: 0; min-height: 0; margin: 0; padding: .28rem .5rem; text-align: left;
+  overflow: hidden;
 }
 .atlas-explorer .atlas-catalogue-card-title {
-  display: block; width: 100%; min-width: 0; margin: 0; padding: 0;
-  color: inherit; font: inherit; font-size: .84rem; font-weight: 530; line-height: 1.33;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  width: 100%; min-width: 0;
+  max-height: calc(3 * 1.28em);
+  margin: 0; padding: 0;
+  color: inherit; font: inherit; font-size: .84rem; font-weight: 550; line-height: 1.28;
   text-align: left; white-space: normal; word-break: normal; overflow-wrap: anywhere;
-  hyphens: manual; overflow: visible;
+  hyphens: manual; overflow: hidden; text-overflow: ellipsis;
 }
 .atlas-explorer-mobile-toggle { display: none; }
 
@@ -642,6 +890,24 @@
   letter-spacing: .025em;
   white-space: nowrap;
 }
+@container atlas-panel (min-width: 410px) {
+  /* Les accès aux fiches générales des subdivisions restent utilisables
+     même si l'intitulé du bouton doit se répartir sur deux lignes. */
+  .atlas-explorer .atlas-explorer-subdivision-heading > .atlas-explorer-general-links {
+    max-width: 100%;
+  }
+  .atlas-explorer .atlas-explorer-subdivision-heading .atlas-ui-general-pathology-link {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
+    padding-inline: .28rem;
+  }
+  .atlas-explorer .atlas-explorer-subdivision-heading .atlas-ui-general-pathology-kicker {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: center;
+  }
+}
 
 /* Liens réels : même présentation que les anciens boutons, y compris
    au survol. Le navigateur peut afficher leur destination ou les ouvrir
@@ -655,3 +921,66 @@
 .atlas-explorer a.atlas-explorer-all-categories.is-active { color: var(--ifm-menu-color-active, inherit); }
 .atlas-explorer a.atlas-explorer-category-focus:hover { color: inherit; }
 .atlas-explorer-route-missing { padding-block: 1rem 2rem; }
+
+/* Fiche générale intégrée : seul le corps de cours hérite du retrait droit
+   de CaseDetail. Les cartes et la galerie utilisent la largeur du catalogue. */
+.atlas-explorer-general-article {
+  min-width: 0;
+  max-width: 100%;
+}
+.atlas-explorer-category-list {
+  min-width: 0;
+  margin-top: 1rem;
+}
+.atlas-explorer-category-list > .cd-children-title {
+  margin-bottom: 1rem;
+}
+.atlas-explorer-category-list > .atlas-explorer-category-body {
+  padding: 0;
+}
+.atlas-explorer-general-article .atlas-explorer-category-list + :is(
+  .cd-pathology-gallery, .cd-children, .qa-section, .quiz-section, .cd-further-links
+) {
+  /* Les marges négatives de CaseDetail ne doivent pas tasser la galerie
+     contre le dernier rang de cartes. */
+  margin-top: 1.5rem;
+}
+.atlas-explorer-general-loading {
+  color: var(--ax-muted);
+  margin-block: 0 1.25rem;
+}
+.atlas-explorer-general-select {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem .75rem;
+  margin-block: .75rem;
+  color: var(--ax-muted);
+  font-size: .9rem;
+}
+.atlas-explorer-general-select select {
+  min-width: 0;
+  max-width: 100%;
+  padding: .4rem .65rem;
+  border: 1px solid var(--ax-line);
+  border-radius: var(--ifm-global-radius, 6px);
+  color: var(--ax-ink);
+  background: var(--ax-surface);
+  font: inherit;
+}
+.atlas-explorer-general-retry {
+  display: block;
+  margin: .75rem auto 0;
+  padding: .35rem .75rem;
+  border: 1px solid var(--ax-general-border);
+  border-radius: var(--ifm-global-radius, 6px);
+  background: var(--ax-tint);
+  color: var(--ax-accent-strong);
+  font: inherit;
+  cursor: pointer;
+}
+.atlas-explorer-general-select select:focus-visible,
+.atlas-explorer-general-retry:focus-visible {
+  outline: 2px solid var(--ax-accent);
+  outline-offset: 2px;
+}
