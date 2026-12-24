@@ -11,11 +11,12 @@ export { atlasThemePath, atlasCategoryPath } from './AtlasTaxonomy';
 
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 const EMPTY = [];
-// Le code de rendu des cours n'est demandé qu'en ouvrant une catégorie
-// disposant d'une fiche générale. Sommaire, thèmes et listes restent légers.
+// Les modules de cours et de cas associés ne sont chargés qu'en vue catégorie.
+// Le sommaire et les vues de thème restent légers.
 const AtlasCategoryArticle = lazy(() => import('./CaseDetail').then((module) => ({
   default: module.AtlasCategoryArticle,
 })));
+const AtlasCategoryCases = lazy(() => import('./AtlasCategoryCases'));
 // Même préférence de repliage que CaseDetail.
 const LS_KEY_COLLAPSE = 'cd-sidebar-collapsed';
 const UNTHEMED_GROUP = 'theme:__unthemed__';
@@ -254,7 +255,7 @@ function CatalogueTitle({ label, children }) {
   );
 }
 
-function CategoryGeneralContent({ title, items, children }) {
+function CategoryGeneralContent({ title, items, categoryCases, children }) {
   // Exception : si plusieurs fiches générales sont rattachées à la même
   // catégorie, une seule est montée à la fois (numéros de sources non ambigus).
   const [selectedSlug, setSelectedSlug] = useState(items[0].slug);
@@ -284,6 +285,7 @@ function CategoryGeneralContent({ title, items, children }) {
         title={title}
         taxonomy={getCachedAtlasTaxonomy()}
         titleAccessory={titleAccessory}
+        categoryCases={categoryCases}
       >
         {children}
       </AtlasCategoryArticle>
@@ -298,6 +300,9 @@ function Category({ category, focused, open, onToggle, to, headingLevel, renderI
     (node.generalItems || EMPTY).filter((item) => item?.slug).map((item) => [item.slug, item])
   ).values());
   const integrated = focused && generalItems.length > 0;
+  const categoryCases = focused ? (
+    <Suspense fallback={null}><AtlasCategoryCases category={category} /></Suspense>
+  ) : null;
   const hasBody = Boolean(node.directItems?.length || category.subcategories?.length);
   const isOpen = hasBody && (focused || open);
   const bodyId = `${anchorId(key)}-body`;
@@ -356,7 +361,7 @@ function Category({ category, focused, open, onToggle, to, headingLevel, renderI
     <section className={`atlas-explorer-category ${focused ? 'atlas-explorer-category--focused' : ''} ${isOpen ? 'is-open' : ''}`}
       id={anchorId(key)} tabIndex={-1} aria-label={node.label}>
       {integrated ? (
-        <CategoryGeneralContent key={key} title={node.label} items={generalItems}>
+        <CategoryGeneralContent key={key} title={node.label} items={generalItems} categoryCases={categoryCases}>
           {hasBody && (
             <section className="atlas-explorer-category-list" aria-labelledby={listHeadingId} data-no-lightbox="1">
               <h2 id={listHeadingId} className="cd-children-title">Pathologies</h2>
@@ -386,6 +391,7 @@ function Category({ category, focused, open, onToggle, to, headingLevel, renderI
             </div>
           )}
           {body}
+          {categoryCases}
         </>
       )}
     </section>

@@ -21,7 +21,7 @@ import { BottomExpandIcon, BottomCollapseIcon } from '../components/Icons';
 import { useCaseDetailSidebar } from '../ui/CaseDetailSidebarContext';
 
 import './CaseDetail.css';
-import '../styles/AssociatedCasesList.css';
+import AssociatedCasesList, { compareBySlugNumberAsc, normalizeExternalCases } from './AssociatedCasesList';
 
 const CASES_ENDPOINT = import.meta.env.VITE_CASES_ENDPOINT || '/cases';
 const PATHO_ENDPOINT = import.meta.env.VITE_PATHO_ENDPOINT || '/pathologies';
@@ -66,24 +66,6 @@ function useIsNarrow(maxWidthPx = 980) {
   }, [maxWidthPx]);
 
   return isNarrow;
-}
-
-/** Tri numérique par slug (extrait le premier groupe de chiffres). */
-function compareBySlugNumberAsc(a, b) {
-  const sa = String(a?.slug ?? '');
-  const sb = String(b?.slug ?? '');
-  const na = sa.match(/\d+/);
-  const nb = sb.match(/\d+/);
-  const ai = na ? parseInt(na[0], 10) : Number.POSITIVE_INFINITY;
-  const bi = nb ? parseInt(nb[0], 10) : Number.POSITIVE_INFINITY;
-
-  if (Number.isFinite(ai) && Number.isFinite(bi)) {
-    if (ai !== bi) return ai - bi;
-    return sa.localeCompare(sb, 'fr', { numeric: true, sensitivity: 'base' });
-  }
-  if (Number.isFinite(ai)) return -1;
-  if (Number.isFinite(bi)) return 1;
-  return sa.localeCompare(sb, 'fr', { numeric: true, sensitivity: 'base' });
 }
 
 function typeLabelFromKey(typeKey) {
@@ -429,10 +411,8 @@ function gallerySingleItemLogicalSpan(item) {
   if (width > 0 && height > 0) {
     const ratio = width / height;
     /*
-     * Les images franchement panoramiques peuvent compter pour 2 images
-     * logiques dans l'algorithme de composition. Cela permet par exemple à
-     * une ligne « image normale + image très large » d'occuper toute la
-     * largeur comme un ensemble 1 + 2 = 3.
+     * Les images franchement panoramiques comptent pour deux emplacements :
+     * une panoramique et deux images normales forment une ligne 2 + 1 + 1.
      */
     if (ratio >= 1.55) return 2;
   }
@@ -497,142 +477,123 @@ function galleryLayoutUnitSpan(unit) {
   return Math.min(count, 4);
 }
 
+// Seuils basés sur la largeur réelle de la galerie, pas sur celle de
+// l'écran : la sidebar peut modifier fortement la place disponible.
+function galleryRowCapacityForWidth(width) {
+  if (width >= 840) return 4;
+  if (width >= 600) return 3;
+  if (width >= 380) return 2;
+  return 1;
+}
+
 /*
- * Répartit les unités atomiques de la galerie dans des lignes de 4 images.
- *
- * Priorités visuelles :
- * - groupe de 4 seul ;
- * - groupe de 3 + image seule ;
- * - groupe de 2 + groupe de 2 ;
- * - groupe de 2 + 2 images seules ;
- * - 4 images seules.
- *
- * On conserve l'ordre d'origine dès que la première unité peut participer à
- * une ligne complète. Si elle ne le peut pas mais qu'une combinaison complète
- * existe juste après, elle est différée : cela évite de créer un trou de 1 ou
- * 2 colonnes alors qu'une ligne harmonieuse est possible.
+ * Quatre emplacements logiques par ligne en mode large.
+ * Les groupes restent indivisibles (captions et crédits communs).
+ * Les panoramas occupent deux emplacements. Sur petit écran, la capacité
+ * descend à 3, 2 ou 1 ; un groupe trop grand conserve sa propre rangée.
  */
-function buildGalleryLayoutRows(layoutUnits = []) {
+function buildGalleryLayoutRows(layoutUnits = [], rowCapacity = 4) {
+  const capacity = Math.max(1, Math.min(4, Math.floor(Number(rowCapacity) || 4)));
   const remaining = (Array.isArray(layoutUnits) ? layoutUnits : []).map((unit, order) => ({
     ...unit,
     layoutOrder: order,
-    span: galleryLayoutUnitSpan(unit),
+    span: Math.min(capacity, galleryLayoutUnitSpan(unit)),
   }));
   const rows = [];
 
-  /*
-   * Composition de la galerie :
-   * - règle générale : remplir autant que possible des lignes de 3 images
-   *   logiques avant de créer la ligne suivante ;
-   * - exception : un groupe atomique de 4 occupe seul toute la ligne ;
-   * - exception : deux groupes atomiques de 2 peuvent partager une ligne 2+2 ;
-   * - une image panoramique peut compter pour 2 via galleryLayoutUnitSpan().
-   *
-   * Cette stratégie évite le découpage « équilibré » 3 + 2 + 2 pour 7 images.
-   * On obtient désormais 3 + 3 + 1, ce qui garde les deux premières lignes
-   * denses et laisse la dernière image à sa largeur plafonnée naturelle.
-   */
   const takeSelection = (selection) => {
-    const unique = [...new Set(selection)].sort((a, b) => a - b);
-    const rowUnits = unique.map((index) => remaining[index]);
-
-    [...unique].sort((a, b) => b - a).forEach((index) => {
-      remaining.splice(index, 1);
-    });
-
-    return rowUnits;
+    const indices = [...selection].sort((a, b) => a - b);
+    const units = indices.map((index) => remaining[index]);
+    [...indices].reverse().forEach((index) => remaining.splice(index, 1));
+    rows.push({ units, usedColumns: units.reduce((sum, unit) => sum + unit.span, 0) });
   };
 
-  const findExactSelection = (target, { requireFirst = false } = {}) => {
-    let found = null;
-
-    const visit = (startIndex, sum, selection) => {
-      if (found) return;
-      if (sum === target) {
-        if (!requireFirst || selection.includes(0)) found = [...selection];
-        return;
+  // Recherche bornée sur quatre emplacements, sans énumérer toutes
+  // les combinaisons de photos d'une galerie très longue.
+  const findExactSelection = (target, requireFirst = false) => {
+    const selections = Array(target + 1).fill(null);
+    if (requireFirst) {
+      const firstSpan = remaining[0]?.span || 0;
+      if (!firstSpan || firstSpan > target) return null;
+      selections[firstSpan] = [0];
+    } else {
+      selections[0] = [];
+    }
+    for (let index = requireFirst ? 1 : 0; index < remaining.length; index += 1) {
+      if (selections[target]) break;
+      const span = remaining[index]?.span || 0;
+      // Une unité qui occupe toute la capacité garde sa propre rangée.
+      if (!span || span >= capacity) continue;
+      for (let sum = target - span; sum >= 0; sum -= 1) {
+        if (selections[sum] && !selections[sum + span]) {
+          selections[sum + span] = [...selections[sum], index];
+        }
       }
-      if (sum >= target) return;
-
-      for (let index = startIndex; index < remaining.length; index += 1) {
-        const span = remaining[index]?.span || 0;
-
-        // Les groupes de 4 sont réservés à leur propre ligne.
-        if (span >= 4) continue;
-
-        const nextSum = sum + span;
-        if (nextSum > target) continue;
-
-        selection.push(index);
-        visit(index + 1, nextSum, selection);
-        selection.pop();
-        if (found) return;
-      }
-    };
-
-    visit(0, 0, []);
-    return found;
+    }
+    return selections[target];
   };
 
   while (remaining.length) {
     const first = remaining[0];
-
-    // Groupe atomique de 4 : toujours une ligne complète autonome.
-    if ((first?.span || 0) >= 4) {
-      const units = takeSelection([0]);
-      rows.push({ units, usedColumns: 4 });
+    if (first.span === capacity) {
+      takeSelection([0]);
       continue;
     }
 
-    // Deux groupes réels de 2 : exception volontaire 2 + 2.
-    if (first?.span === 2 && first?.kind === 'group') {
-      const secondGroupOfTwo = remaining.findIndex(
-        (unit, index) => index > 0 && unit?.span === 2 && unit?.kind === 'group'
+    // Conserver la disposition de deux groupes de deux sur la même ligne.
+    if (capacity === 4 && first.span === 2 && first.kind === 'group') {
+      const second = remaining.findIndex((unit, index) =>
+        index > 0 && unit.span === 2 && unit.kind === 'group'
       );
-
-      if (secondGroupOfTwo !== -1) {
-        const units = takeSelection([0, secondGroupOfTwo]);
-        rows.push({ units, usedColumns: 4 });
+      if (second !== -1) {
+        takeSelection([0, second]);
         continue;
       }
     }
 
-    // Priorité absolue à une ligne normale complète de 3.
-    const fullRowSelection =
-      findExactSelection(3, { requireFirst: true }) ||
-      findExactSelection(3, { requireFirst: false });
-
-    if (fullRowSelection) {
-      const units = takeSelection(fullRowSelection);
-      rows.push({
-        units,
-        usedColumns: units.reduce((sum, unit) => sum + unit.span, 0),
-      });
-      continue;
+    let selection = null;
+    // Priorité aux rangées pleines, puis aux rangées partielles de 3, 2, 1.
+    // À remplissage identique, privilégier la première unité restante.
+    for (let target = capacity; target >= 1 && !selection; target -= 1) {
+      selection = findExactSelection(target, true) || findExactSelection(target);
     }
-
-    // Plus aucune combinaison de 3 n'est possible : on termine avec 2 puis 1.
-    const twoSelection =
-      findExactSelection(2, { requireFirst: true }) ||
-      findExactSelection(2, { requireFirst: false });
-
-    if (twoSelection) {
-      const units = takeSelection(twoSelection);
-      rows.push({
-        units,
-        usedColumns: units.reduce((sum, unit) => sum + unit.span, 0),
-      });
-      continue;
-    }
-
-    const units = takeSelection([0]);
-    rows.push({
-      units,
-      usedColumns: units.reduce((sum, unit) => sum + unit.span, 0),
-    });
+    takeSelection(selection || [0]);
   }
 
   return rows;
+}
+
+// Justification proportionnelle aux ratios, avec un plancher de largeur
+// pour ne pas rendre la légende d'une image verticale excessivement étroite.
+// Les pistes non contraintes conservent leurs proportions relatives.
+function allocateGalleryCellWidths(ratios, availableWidth, minimumWidth) {
+  if (!ratios.length) return [];
+  const total = Math.max(0, availableWidth);
+  const minimum = Math.min(Math.max(0, minimumWidth), total / ratios.length);
+  const weights = ratios.map((ratio) => Number.isFinite(ratio) && ratio > 0 ? ratio : 4 / 3);
+  const widths = Array(ratios.length).fill(0);
+  let remainingWidth = total;
+  let active = weights.map((_, index) => index);
+
+  while (active.length) {
+    const weightSum = active.reduce((sum, index) => sum + weights[index], 0);
+    const constrained = active.filter((index) =>
+      remainingWidth * weights[index] / weightSum < minimum - 0.0001
+    );
+    if (!constrained.length) {
+      active.forEach((index) => {
+        widths[index] = remainingWidth * weights[index] / weightSum;
+      });
+      break;
+    }
+    const fixed = new Set(constrained);
+    constrained.forEach((index) => {
+      widths[index] = minimum;
+      remainingWidth -= minimum;
+    });
+    active = active.filter((index) => !fixed.has(index));
+  }
+  return widths;
 }
 
 /*
@@ -643,7 +604,7 @@ function buildGalleryLayoutRows(layoutUnits = []) {
  * Le calcul se base sur la position réelle des unités, donc il reste correct si
  * le responsive fait passer certains blocs à la ligne sur petit écran.
  */
-function useGalleryRowCaptionEqualizer(layoutRows = []) {
+function useGalleryRowCaptionEqualizer(layoutRows = [], capacity = 4, setCapacity) {
   const rootRef = useRef(null);
 
   useEffect(() => {
@@ -651,6 +612,7 @@ function useGalleryRowCaptionEqualizer(layoutRows = []) {
     if (!root) return undefined;
 
     let raf = 0;
+    let disposed = false;
     let lastObservedWidth = -1;
 
     const imageRatio = (image) => {
@@ -672,15 +634,21 @@ function useGalleryRowCaptionEqualizer(layoutRows = []) {
 
     const measure = () => {
       raf = 0;
+      const rootWidth = root.getBoundingClientRect().width;
+      if (rootWidth <= 0) return;
+      const nextCapacity = galleryRowCapacityForWidth(rootWidth);
+      if (nextCapacity !== capacity) {
+        setCapacity?.(nextCapacity);
+        return; // attendre les rangées recomposées avant de mesurer les photos
+      }
       const rows = Array.from(root.querySelectorAll('.cd-pathology-gallery-row'));
       if (!rows.length) return;
 
       /*
        * Justification des images ligne par ligne.
-       * Chaque ligne contient toujours les mêmes 4 images logiques, mais sa
-       * hauteur est calculée à partir des ratios réels des fichiers chargés.
-       * Les cartes peuvent donc avoir des largeurs différentes, tandis que
-       * toutes les images d'une même ligne ont exactement la même hauteur.
+       * La hauteur est calculée à partir des ratios réels des images.
+       * La largeur des cartes peut varier, tout en réservant suffisamment
+       * de place aux légendes ; les images ne sont ni étirées ni rognées.
        */
       rows.forEach((row) => {
         const units = Array.from(row.children).filter((element) =>
@@ -691,6 +659,7 @@ function useGalleryRowCaptionEqualizer(layoutRows = []) {
         const rowStyle = window.getComputedStyle(row);
         const rowGap = px(rowStyle.columnGap || rowStyle.gap);
         const rowWidth = row.getBoundingClientRect().width;
+        if (rowWidth <= 0) return;
 
         let ratioSum = 0;
         let internalGaps = 0;
@@ -710,74 +679,68 @@ function useGalleryRowCaptionEqualizer(layoutRows = []) {
           }
 
           ratioSum += unitRatio;
-          unitModels.push({ unit, ratios, unitRatio, groupGrid, groupGap });
+          unitModels.push({ unit, ratios, groupGrid, groupGap });
         });
 
         const externalGaps = rowGap * Math.max(0, units.length - 1);
 
-        /*
-         * Une ligne de 3 ou 4 images peut utiliser toute la largeur.
-         * Une ligne incomplète de 1 ou 2 images est plafonnée à la largeur
-         * qu'occuperaient respectivement 1/3 ou 2/3 d'une ligne de 3 images.
-         *
-         * On évite ainsi qu'une ou deux images isolées deviennent
-         * disproportionnellement grandes, tout en conservant la justification
-         * complète des lignes de 3 images.
-         */
-        const logicalImageCount = Math.max(
+        // Les dernières lignes occupent 1/4, 2/4 ou 3/4 de la largeur
+        // (ou leur équivalent responsive), sans agrandir les photos isolées.
+        // Si les dimensions Strapi manquent, les ratios réels chargés
+        // peuvent aussi donner deux emplacements à une image panoramique.
+        const declaredColumns = Math.max(
           1,
           Number.parseInt(row.dataset.galleryRowColumns || '', 10) || 1
         );
-
-        /*
-         * Base : 1 image = max 1/3, 2 images = max 2/3, 3+ = pleine largeur.
-         *
-         * Exception responsive aux ratios réels : si une ligne ne contient
-         * physiquement que 2 images et qu'elles sont toutes deux nettement
-         * paysagères en moyenne, on autorise la ligne à occuper 100 %.
-         *
-         * On se base ici sur naturalWidth / naturalHeight, donc la décision
-         * reste correcte même si Strapi ne fournit pas les dimensions du média.
-         */
-        const physicalImageCount = unitModels.reduce(
-          (sum, model) => sum + model.ratios.length,
-          0
-        );
-        const averageImageRatio =
-          physicalImageCount > 0 ? ratioSum / physicalImageCount : 0;
-
-        let rowFillRatio = Math.min(1, logicalImageCount / 3);
-
-        if (physicalImageCount === 2 && averageImageRatio >= 1.55) {
-          rowFillRatio = 1;
-        }
-
-        const targetRowWidth = rowWidth * rowFillRatio;
-
-        const availableImageWidth = Math.max(
+        const measuredColumns = unitModels.reduce((sum, model) => {
+          if (model.groupGrid) return sum + Math.max(1, model.ratios.length);
+          return sum + (model.ratios[0] >= 1.55 ? 2 : 1);
+        }, 0);
+        const logicalColumns = Math.min(capacity, Math.max(declaredColumns, measuredColumns));
+        const targetRowWidth = Math.max(
           1,
-          targetRowWidth - externalGaps - internalGaps
-        );
-        const rowImageHeight = Math.max(
-          1,
-          availableImageWidth / Math.max(ratioSum, 0.0001)
+          (rowWidth + rowGap) * logicalColumns / capacity - rowGap
         );
 
+        const physicalRatios = unitModels.flatMap((model) => model.ratios);
+        if (!physicalRatios.length) return;
+        const availableImageWidth = Math.max(1, targetRowWidth - externalGaps - internalGaps);
+
+        // Un groupe atomique plus grand que la capacité reste sur une ligne.
+        // Sur un écran étroit seulement, son contenu (images ET légendes)
+        // peut défiler horizontalement plutôt que devenir illisible.
+        const oversizedGroup = unitModels.length === 1 &&
+          Boolean(unitModels[0].groupGrid) && physicalRatios.length > capacity;
+        const minimumGroupCellWidth = 140;
+        const imageAreaWidth = oversizedGroup
+          ? Math.max(availableImageWidth, physicalRatios.length * minimumGroupCellWidth)
+          : availableImageWidth;
+        const minCellWidth = oversizedGroup
+          ? minimumGroupCellWidth
+          : Math.min(152, imageAreaWidth / physicalRatios.length * 0.72);
+        const cellWidths = allocateGalleryCellWidths(physicalRatios, imageAreaWidth, minCellWidth);
+        const rowImageHeight = Math.max(1, imageAreaWidth / Math.max(ratioSum, 0.0001));
         row.style.setProperty('--cd-gallery-row-image-h', `${rowImageHeight}px`);
 
-        unitModels.forEach(({ unit, ratios, unitRatio, groupGrid, groupGap }) => {
-          const unitWidth = unitRatio * rowImageHeight + groupGap * Math.max(0, ratios.length - 1);
-          unit.style.setProperty('--cd-gallery-unit-w', `${unitWidth}px`);
+        let cellIndex = 0;
+        unitModels.forEach(({ unit, ratios, groupGrid, groupGap }) => {
+          const widths = cellWidths.slice(cellIndex, cellIndex + ratios.length);
+          cellIndex += ratios.length;
+          const unitWidth = widths.reduce((sum, width) => sum + width, 0) +
+            groupGap * Math.max(0, ratios.length - 1);
+          const scrollable = oversizedGroup && unitWidth > targetRowWidth + 0.5;
+          unit.style.setProperty('--cd-gallery-unit-w', `${scrollable ? targetRowWidth : unitWidth}px`);
+          unit.classList.toggle('is-scrollable-group', scrollable);
+          if (scrollable) {
+            unit.style.setProperty('--cd-gallery-group-content-w', `${unitWidth}px`);
+          } else {
+            unit.style.removeProperty('--cd-gallery-group-content-w');
+          }
 
-          if (groupGrid && ratios.length) {
-            const groupColumns = ratios.map((ratio) => `${ratio}fr`).join(' ');
-
-            /*
-             * La même géométrie de colonnes doit piloter les images ET les
-             * légendes individuelles du groupe. La variable est donc portée
-             * par l'unité parente, puis héritée par la grille d'images et la
-             * bande de captions qui sont deux éléments frères.
-             */
+          if (groupGrid && widths.length) {
+            // Les mêmes pistes sont utilisées par les photos et leurs
+            // légendes individuelles, y compris si le groupe défile.
+            const groupColumns = widths.map((width) => `minmax(0, ${Math.max(0.001, width)}fr)`).join(' ');
             unit.style.setProperty('--cd-gallery-group-columns', groupColumns);
             groupGrid.style.setProperty('--cd-gallery-group-columns', groupColumns);
           }
@@ -832,6 +795,7 @@ function useGalleryRowCaptionEqualizer(layoutRows = []) {
     };
 
     const schedule = () => {
+      if (disposed) return;
       if (raf) cancelAnimationFrame(raf);
       raf = requestAnimationFrame(measure);
     };
@@ -859,12 +823,13 @@ function useGalleryRowCaptionEqualizer(layoutRows = []) {
     window.addEventListener('resize', schedule);
 
     return () => {
+      disposed = true;
       if (raf) cancelAnimationFrame(raf);
       images.forEach((image) => image.removeEventListener('load', schedule));
       observer?.disconnect();
       window.removeEventListener('resize', schedule);
     };
-  }, [layoutRows]);
+  }, [layoutRows, capacity, setCapacity]);
 
   return rootRef;
 }
@@ -1758,29 +1723,6 @@ function NumberedCreditsList({ model, Markdown }) {
 }
 
 /* =========================
-   Icône des cas cliniques associés
-   ========================= */
-function AssociatedCaseIcon() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      focusable="false"
-    >
-      <path d="M6.5 3.5h7.2L18 7.8V20a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 5 20V5a1.5 1.5 0 0 1 1.5-1.5Z" />
-      <path d="M13.5 3.8V8h4.2" />
-      <path d="M11.5 11v6" />
-      <path d="M8.5 14h6" />
-    </svg>
-  );
-}
-
-/* =========================
    Page
    ========================= */
 
@@ -2049,6 +1991,7 @@ export default function CaseDetail(props) {
             'references',
             'copyright',
             'furtherLinks',
+            'externalCases',
           ],
           pagination: { page: 1, pageSize: 1 },
         },
@@ -2369,12 +2312,15 @@ export default function CaseDetail(props) {
     [pathologyGallery]
   );
 
+  const [galleryCapacity, setGalleryCapacity] = useState(4);
   const pathologyGalleryLayoutRows = useMemo(
-    () => buildGalleryLayoutRows(pathologyGalleryLayoutUnits),
-    [pathologyGalleryLayoutUnits]
+    () => buildGalleryLayoutRows(pathologyGalleryLayoutUnits, galleryCapacity),
+    [pathologyGalleryLayoutUnits, galleryCapacity]
   );
 
-  const pathologyGalleryRowsRef = useGalleryRowCaptionEqualizer(pathologyGalleryLayoutRows);
+  const pathologyGalleryRowsRef = useGalleryRowCaptionEqualizer(
+    pathologyGalleryLayoutRows, galleryCapacity, setGalleryCapacity
+  );
 
   const pathologyGalleryGroupRuns = useMemo(
     () => pathologyGalleryLayoutUnits.filter((unit) => unit.kind === 'group'),
@@ -2407,6 +2353,13 @@ export default function CaseDetail(props) {
     arr.sort(compareBySlugNumberAsc);
     return arr;
   }, [isPathologyPage, relatedCases]);
+
+  // Liste d'affichage uniquement : ne pas injecter les liens externes dans
+  // les relations internes utilisées pour les crédits et sources de galerie.
+  const visibleAssociatedCases = useMemo(() => {
+    if (!isPathologyPage) return [];
+    return [...visibleRelatedCases, ...normalizeExternalCases(displayItem?.externalCases)];
+  }, [isPathologyPage, visibleRelatedCases, displayItem?.externalCases]);
 
   // ---------- breadcrumb / titres ----------
   const cdIndex = useMemo(() => safeGetSessionJson('cd-patho-index'), []);
@@ -3466,7 +3419,12 @@ export default function CaseDetail(props) {
             Galerie
           </h2>
 
-          <div ref={pathologyGalleryRowsRef} className="cd-pathology-gallery-grid">
+          <div
+            ref={pathologyGalleryRowsRef}
+            className="cd-pathology-gallery-grid"
+            data-gallery-capacity={galleryCapacity}
+            style={{ '--cd-gallery-capacity': galleryCapacity }}
+          >
             {pathologyGalleryLayoutRows.map((row, rowIndex) => {
               const rowKey = row.units.map((unit) => unit.startIndex).join('-') || rowIndex;
 
@@ -3541,47 +3499,20 @@ export default function CaseDetail(props) {
         </section>
       )}
 
-      {/* Cas cliniques associés à la pathologie Atlas */}
-      {!isDocNamespace && isPathologyPage && displayMatchesRoute && relatedCases.length > 0 && (
-        <section className="cd-children cd-related" aria-labelledby="cd-related-cases-title">
-          <div className="cd-related-head">
-            <h2 id="cd-related-cases-title" className="cd-children-title">
-              Cas cliniques associés
-            </h2>
-          </div>
-
-          <ul className="cd-associated-cases-list">
-            {visibleRelatedCases.map((c) => (
-              <li key={c.slug} className="cd-associated-case-item">
-                <Link
-                  to={`/atlas/${pathologySlug}/${c.slug}`}
-                  state={{
-                    breadcrumb: {
-                      mode: 'atlas',
-                      pathology: {
-                        slug: pathologySlug,
-                        title: instantPathologyTitle || pathologySlug,
-                        badge: pathologyBadge, // ✅ compat : premier badge
-                        badges: pathologyBadges, // ✅ liste complète pour l'entête
-                      },
-                      case: { slug: c.slug, title: c.title || c.slug },
-                    },
-                    prefetch: { slug: c.slug, title: c.title || c.slug, type: c.type || 'presentation' },
-                  }}
-                  className="cd-associated-case-link"
-                  onMouseEnter={() => prefetchCase(c.slug, { publicationState: PUB_STATE }).catch(() => {})}
-                  onFocus={() => prefetchCase(c.slug, { publicationState: PUB_STATE }).catch(() => {})}
-                  onPointerDown={() => prefetchCase(c.slug, { publicationState: PUB_STATE }).catch(() => {})}
-                >
-                  <span className="cd-associated-case-icon" aria-hidden="true">
-                    <AssociatedCaseIcon />
-                  </span>
-                  <span className="cd-associated-case-title">{c.title || c.slug}</span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </section>
+      {/* Dans une catégorie, seule la liste agrégée est affichée. Les cas
+          propres à la fiche restent disponibles pour les sources de la galerie. */}
+      {embedded && props.categoryCases !== undefined ? props.categoryCases : (
+        !isDocNamespace && isPathologyPage && displayMatchesRoute && visibleAssociatedCases.length > 0 && (
+          <AssociatedCasesList entries={visibleAssociatedCases.map((caseItem) => ({
+            caseItem,
+            pathology: {
+              slug: pathologySlug,
+              title: instantPathologyTitle || pathologySlug,
+              badge: pathologyBadge,
+              badges: pathologyBadges,
+            },
+          }))} />
+        )
       )}
 
       {/* QA */}
@@ -3843,7 +3774,7 @@ function CaseDetailLayout({
 
 // Point d'entrée explicite pour l'Atlas. La requête détaillée, le cache
 // et le rendu Markdown, galerie et bibliographie sont ceux de CaseDetail.
-export function AtlasCategoryArticle({ item, title, taxonomy, titleAccessory, children }) {
+export function AtlasCategoryArticle({ item, title, taxonomy, titleAccessory, categoryCases, children }) {
   return (
     <CaseDetail
       key={item.slug}
@@ -3855,6 +3786,7 @@ export function AtlasCategoryArticle({ item, title, taxonomy, titleAccessory, ch
       taxonomy={taxonomy}
       titleAccessory={titleAccessory}
       afterCourse={children}
+      categoryCases={categoryCases}
     />
   );
 }

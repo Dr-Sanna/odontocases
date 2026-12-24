@@ -486,14 +486,14 @@
    pour conserver une longueur de ligne confortable.
 
    Le retrait à droite augmente progressivement avec la largeur du
-   conteneur : nul jusqu'à 640 px, puis 30 % de la largeur excédentaire,
-   plafonné à 96 px pour conserver un retrait raisonnable.
+   conteneur : nul jusqu'à 640 px, puis 45 % de la largeur excédentaire,
+   plafonné à 168 px. Le titre et les sections annexes restent alignés.
    Les callouts, tableaux et composants issus de blocs de code partagent
    cette largeur intérieure, sans traitement séparé.
    Les galeries, cas associés, sources et titres restent hors de ce retrait.
 */
 .cd-entry-body {
-  --cd-course-gutter-end: clamp(0px, calc((100% - 640px) * .3), 96px);
+  --cd-course-gutter-end: clamp(0px, calc((100% - 640px) * .45), 168px);
   padding-inline: 0 var(--cd-course-gutter-end);
 }
 
@@ -924,8 +924,16 @@
 }
 
 .cd-pathology-gallery-grid {
-  --cd-gallery-image-h: 190px;
-  --cd-gallery-gap: 0.75rem;
+  --cd-gallery-image-h: 175px;
+  --cd-gallery-gap: 0.7rem;
+  --cd-gallery-capacity: 4;
+  --cd-gallery-caption-font-size: 0.82rem;
+  --cd-gallery-caption-line-height: 1.32;
+  --cd-gallery-credit-font-size: 0.75rem;
+  --cd-gallery-caption-padding-inline: 0.48rem;
+  /* Au-delà d'environ six lignes, la légende longue conserve sa hauteur
+     naturelle sans imposer cette hauteur aux autres cartes. */
+  --cd-gallery-caption-alignment-max: 7rem;
   /*
    * Hiérarchie tonale de la galerie :
    * - média : gris neutre suffisamment présent pour matérialiser les bandes
@@ -948,11 +956,13 @@
   margin-top: 0.75rem;
 }
 
-/*
- * Chaque ligne dispose de quatre emplacements de largeur identique et utilise
- * toute la largeur disponible de l'article. Les blocs ont déjà été assemblés
- * côté React pour privilégier 3 + 1 et 2 + 2 sans jamais couper un groupe.
- */
+/* Les cartes d'une ligne ont une hauteur d'image commune, avec des
+   largeurs justifiées selon leurs ratios. Quatre emplacements logiques
+   sur grand écran, et moins sur les conteneurs étroits. */
+.cd-pathology-gallery-grid:is([data-gallery-capacity="1"], [data-gallery-capacity="2"]) {
+  --cd-gallery-caption-font-size: 0.86rem;
+  --cd-gallery-credit-font-size: 0.78rem;
+}
 .cd-pathology-gallery-row {
   display: flex;
   gap: var(--cd-gallery-gap);
@@ -962,9 +972,16 @@
 }
 
 .cd-gallery-unit {
-  flex: 0 0 var(--cd-gallery-unit-w, auto);
-  width: var(--cd-gallery-unit-w, auto);
+  /* Largeur cohérente dès le premier rendu, avant la mesure JS. */
+  --cd-gallery-unit-fallback-w: calc(
+    (100% + var(--cd-gallery-gap)) * var(--cd-gallery-unit-span, 1)
+      / var(--cd-gallery-capacity) - var(--cd-gallery-gap)
+  );
+  flex: 0 0 var(--cd-gallery-unit-w, var(--cd-gallery-unit-fallback-w));
+  width: var(--cd-gallery-unit-w, var(--cd-gallery-unit-fallback-w));
   min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   align-self: flex-start;
 }
 
@@ -980,11 +997,20 @@
   background: var(--ifm-background-surface-color);
 }
 
-/*
- * Les images d'un groupe restent jointives dans une sous-grille indépendante.
- * La hauteur d'image ne dépend jamais du nombre d'images du groupe : un groupe
- * de 4 partage simplement la largeur de la ligne en quatre colonnes.
- */
+/* Un groupe reste indivisible. Si sa largeur minimale ne tient pas
+   sur une galerie étroite, le défilement est local au groupe : photos,
+   légendes et crédits gardent exactement les mêmes axes de colonnes. */
+.cd-gallery-unit-group.is-scrollable-group {
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-inline: contain;
+}
+.cd-gallery-unit-group.is-scrollable-group > :is(.cd-gallery-group-grid, .cd-gallery-shared-source) {
+  width: var(--cd-gallery-group-content-w);
+  min-width: var(--cd-gallery-group-content-w);
+}
+
+/* Les images d'un groupe restent jointives dans leur sous-grille. */
 .cd-gallery-group-grid {
   display: grid;
   grid-template-columns: var(--cd-gallery-group-columns, repeat(var(--cd-gallery-group-size, 2), minmax(0, 1fr)));
@@ -1117,8 +1143,8 @@
   padding: 0;
   border-top: 0;
   text-align: left;
-  font-size: 0.9rem;
-  line-height: 1.35;
+  font-size: var(--cd-gallery-caption-font-size);
+  line-height: var(--cd-gallery-caption-line-height);
   opacity: 1;
   background: var(--cd-gallery-caption-bg);
 }
@@ -1142,11 +1168,13 @@
   display: grid;
   flex: 0 0 auto;
   align-content: start;
-  gap: 0.18rem;
+  gap: 0.12rem;
   min-width: 0;
-  min-height: var(--cd-gallery-row-caption-h, 0px);
+  min-height: min(var(--cd-gallery-row-caption-h, 0px), var(--cd-gallery-caption-alignment-max));
   box-sizing: border-box;
-  padding: 0.42rem 0.72rem 0.28rem;
+  padding: 0.34rem var(--cd-gallery-caption-padding-inline) 0.25rem;
+  overflow-wrap: anywhere;
+  hyphens: auto;
   background: var(--cd-gallery-caption-bg);
 }
 
@@ -1178,7 +1206,7 @@
   box-sizing: border-box;
   min-width: 0;
   margin: 0;
-  padding: 0.38rem 0.72rem 0.46rem;
+  padding: 0.28rem var(--cd-gallery-caption-padding-inline) 0.35rem;
   background: var(--cd-gallery-source-bg);
 }
 
@@ -1186,7 +1214,7 @@
   display: block;
   width: 100%;
   height: 0;
-  margin: 0 0 0.38rem;
+  margin: 0 0 0.24rem;
   padding: 0;
   border: 0;
   border-top: 1px solid color-mix(in srgb, var(--ifm-toc-border-color) 72%, transparent);
@@ -1195,15 +1223,15 @@
 
 .casedetail .cd-pathology-gallery .cd-gallery-caption:not(.has-caption-copy) .cd-gallery-source-row {
   flex: 1 1 auto;
-  padding: 0.5rem 0.72rem 0.54rem;
+  padding: 0.36rem var(--cd-gallery-caption-padding-inline) 0.38rem;
 }
 
 .cd-gallery-credit {
   display: grid;
   gap: 0.14rem;
   opacity: 0.78;
-  font-size: 0.82rem;
-  line-height: 1.35;
+  font-size: var(--cd-gallery-credit-font-size);
+  line-height: 1.3;
 }
 
 .cd-gallery-meta-row {
@@ -1228,7 +1256,7 @@
   display: block;
   min-width: 0;
   opacity: 0.72;
-  font-size: 0.8rem;
+  font-size: var(--cd-gallery-credit-font-size);
   line-height: 1.25;
 }
 
@@ -1313,15 +1341,17 @@
   display: grid;
   flex: 0 0 auto;
   align-content: start;
-  gap: 0.18rem;
+  gap: 0.12rem;
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
-  min-height: var(--cd-gallery-row-caption-h, 0px);
-  padding: 0.42rem 0.72rem 0.28rem;
+  min-height: min(var(--cd-gallery-row-caption-h, 0px), var(--cd-gallery-caption-alignment-max));
+  padding: 0.34rem var(--cd-gallery-caption-padding-inline) 0.25rem;
+  overflow-wrap: anywhere;
+  hyphens: auto;
   text-align: left;
-  font-size: 0.9rem;
-  line-height: 1.35;
+  font-size: var(--cd-gallery-caption-font-size);
+  line-height: var(--cd-gallery-caption-line-height);
   background: var(--cd-gallery-caption-bg);
 }
 
@@ -1337,19 +1367,21 @@
   width: 100%;
   min-width: 0;
   text-align: left;
-  font-size: 0.9rem;
-  line-height: 1.35;
+  font-size: var(--cd-gallery-caption-font-size);
+  line-height: var(--cd-gallery-caption-line-height);
   background: var(--cd-gallery-caption-bg);
 }
 
 .cd-gallery-shared-caption-column {
   display: grid;
   align-content: start;
-  gap: 0.18rem;
+  gap: 0.12rem;
   box-sizing: border-box;
   min-width: 0;
-  min-height: var(--cd-gallery-row-caption-h, 0px);
-  padding: 0.42rem 0.72rem 0.28rem;
+  min-height: min(var(--cd-gallery-row-caption-h, 0px), var(--cd-gallery-caption-alignment-max));
+  padding: 0.34rem var(--cd-gallery-caption-padding-inline) 0.25rem;
+  overflow-wrap: anywhere;
+  hyphens: auto;
   background: var(--cd-gallery-caption-bg);
 }
 
@@ -1368,13 +1400,13 @@
   width: 100%;
   min-width: 0;
   margin: 0;
-  padding: 0.38rem 0.72rem 0.46rem;
+  padding: 0.28rem var(--cd-gallery-caption-padding-inline) 0.35rem;
   text-align: left;
   background: var(--cd-gallery-source-bg);
 }
 
 .cd-gallery-shared-source.is-source-only .cd-gallery-shared-source-content {
-  padding: 0.5rem 0.72rem 0.54rem;
+  padding: 0.36rem var(--cd-gallery-caption-padding-inline) 0.38rem;
 }
 
 @media (max-width: 980px) {
@@ -1390,21 +1422,6 @@
     --cd-gallery-gap: 0.6rem;
   }
 
-  .cd-gallery-caption-copy,
-  .cd-gallery-shared-caption-copy,
-  .cd-gallery-shared-caption-column {
-    padding: 0.4rem 0.6rem 0.28rem;
-  }
-
-  .cd-gallery-source-row,
-  .cd-gallery-shared-source-content {
-    padding: 0.34rem 0.6rem 0.46rem;
-  }
-
-  .casedetail .cd-pathology-gallery .cd-gallery-caption:not(.has-caption-copy) .cd-gallery-source-row,
-  .cd-gallery-shared-source.is-source-only .cd-gallery-shared-source-content {
-    padding: 0.46rem 0.6rem 0.52rem;
-  }
 }
 
 /* =========================

@@ -76,7 +76,7 @@
   width: 2.65rem;
   height: 2.65rem;
   border: 1px solid color-mix(in srgb, var(--ifm-color-primary) 18%, transparent);
-  border-radius: 10%;
+  border-radius: 50%;
 
   color: var(--ifm-color-primary-dark);
   background: color-mix(in srgb, var(--ifm-color-primary) 9%, transparent);
@@ -148,4 +148,26 @@
   .cd-associated-case-title {
     font-size: 0.96rem;
   }
+}
+
+/* Ressources externes : même liste, identité visuelle distincte et source
+   explicite. Les couleurs suivent la palette globale, y compris en mode sombre. */
+.cd-associated-case-item.cd-associated-case-item--external-start {
+  border-top: 2px solid var(--ifm-color-emphasis-300);
+}
+
+.cd-associated-case-external-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.2rem;
+  min-width: 0;
+}
+
+.cd-associated-case-meta {
+  color: var(--ifm-color-emphasis-700);
+  font-size: 0.8rem;
+  font-weight: 500;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
 }

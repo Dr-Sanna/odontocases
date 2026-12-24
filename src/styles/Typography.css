@@ -42,8 +42,10 @@
  * .casedetail est la racine typographique de l’article.
  * :where() limite le périmètre sans augmenter la spécificité :
  * les composants d’interface peuvent donc conserver leurs styles propres.
+ * La liste partagée .cd-related reçoit le même H2 même hors d’un article.
  */
-:where(.casedetail) :is(h1, h2, h3, h4, h5, h6) {
+:where(.casedetail) :is(h1, h2, h3, h4, h5, h6),
+:where(.cd-related) h2 {
   color: var(--ifm-heading-color);
   font-family: var(--ifm-heading-font-family);
   font-weight: var(--ifm-heading-font-weight);
@@ -55,7 +57,7 @@
   margin-bottom: 1.5rem;
 }
 
-:where(.casedetail) h2 {
+:where(.casedetail, .cd-related) h2 {
   font-size: var(--ifm-h2-font-size);
   margin-bottom: 0.5rem;
   margin-top: calc(var(--ifm-h2-vertical-rhythm-top) * var(--ifm-leading));
@@ -65,7 +67,7 @@
   padding-bottom: 0.45rem;
 }
 
-:where(.casedetail) h2::after {
+:where(.casedetail, .cd-related) h2::after {
   content: "";
   display: block;
 

@@ -787,6 +787,13 @@
   border: 0 !important; border-radius: 0 !important;
   box-shadow: none !important; transform: none !important;
 }
+/* Une vignette de catalogue ouvre une fiche (pas la lightbox).
+   La règle globale .casedetail img ouvre sinon un curseur zoom-in. */
+.atlas-explorer .atlas-explorer-pathology > a.atlas-catalogue-card,
+.atlas-explorer .atlas-explorer-pathology > a.atlas-catalogue-card .atlas-catalogue-card-thumb,
+.atlas-explorer .atlas-explorer-pathology > a.atlas-catalogue-card .atlas-catalogue-card-thumb :is(img, svg) {
+  cursor: pointer;
+}
 .atlas-explorer .atlas-explorer-pathology .atlas-catalogue-card-thumb--empty > img,
 .atlas-explorer .atlas-explorer-pathology .atlas-catalogue-card-thumb--empty .atlas-catalogue-card-thumb-img {
   object-fit: contain !important;
@@ -983,4 +990,19 @@
 .atlas-explorer-general-retry:focus-visible {
   outline: 2px solid var(--ax-accent);
   outline-offset: 2px;
+}
+
+
+/* Même liste de cas que CaseDetail. Les catégories sans fiche générale
+   n'ont pas de galerie ni de conteneur .casedetail : espacement explicite. */
+.atlas-explorer-category--focused > .cd-related,
+.atlas-explorer-category--focused > .atlas-category-cases-state {
+  margin-top: 1.5rem;
+}
+.atlas-category-cases-state {
+  margin-block: 1.5rem 1rem;
+  color: var(--ax-muted);
+}
+.atlas-category-cases-state[role="alert"] button {
+  margin-inline-start: .5rem;
 }

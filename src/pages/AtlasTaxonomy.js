@@ -5,22 +5,44 @@ import { strapiFetch } from '../lib/strapi';
 export const ATLAS_HOME = '/atlas';
 const ENDPOINT = import.meta.env.VITE_ATLAS_TAXONOMY_ENDPOINT || '/atlas-taxonomy';
 let cache = null;
+let caseExclusionsCache = null;
 let pending = null;
 
 export function getCachedAtlasTaxonomy() { return cache; }
+// null = champ absent/invalide ; {} = aucune exclusion. Ne jamais afficher
+// une liste non filtrée si les exclusions n'ont pas réellement été lues.
+export function getCachedAtlasCaseExclusions() { return caseExclusionsCache; }
+
+export function normalizeAtlasCaseExclusions(value) {
+  // Un JSON Strapi non initialisé est null et ne contient aucune exclusion.
+  if (value === null) return {};
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const entries = [];
+  for (const [id, slugs] of Object.entries(value)) {
+    if (!id || id.trim() !== id || !Array.isArray(slugs) ||
+      !slugs.every((slug) => typeof slug === 'string' && slug.length > 0 && slug.trim() === slug)) return null;
+    entries.push([id, [...new Set(slugs)]]);
+  }
+  return Object.fromEntries(entries);
+}
 
 export function loadAtlasTaxonomy() {
   if (cache) return Promise.resolve(cache);
   if (pending) return pending;
   // Requête partagée : aucun consommateur ne doit annuler celle des autres.
   pending = Promise.resolve().then(() => strapiFetch(ENDPOINT, {
-    params: { fields: ['taxonomy'] },
+    params: { fields: ['taxonomy', 'caseExclusions'] },
   })).then((response) => {
     const node = response?.data ?? response;
-    const taxonomy = (node?.attributes ?? node)?.taxonomy ?? response?.taxonomy;
+    const entity = node?.attributes ?? node;
+    const taxonomy = entity?.taxonomy ?? response?.taxonomy;
     if (!taxonomy || typeof taxonomy !== 'object' || !Array.isArray(taxonomy.categories)) {
       throw new Error('Taxonomie Atlas absente ou invalide.');
     }
+    caseExclusionsCache = normalizeAtlasCaseExclusions(
+      Object.prototype.hasOwnProperty.call(entity || {}, 'caseExclusions')
+        ? entity.caseExclusions : response?.caseExclusions
+    );
     cache = taxonomy;
     return taxonomy;
   }).finally(() => { pending = null; });
